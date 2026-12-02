@@ -140,7 +140,7 @@ export async function mlAct(a, render, toast) {
       await api("/api/strategies", { name: sname, timeframe: r.timeframe, venue, entry: row.entry, exit: "", short_entry: row.short_entry, model: name });
       const i = X.strategies.findIndex((s) => s.name === sname && s.venue === venue);
       if (i >= 0) X.strategies[i] = { ...X.strategies[i], ...row }; else X.strategies.push({ pnl: null, ...row });
-      X.state.strat = X.strategies.findIndex((s) => s.name === sname && s.venue === venue);
+      X.state.strat = X.strategies.findIndex((s) => s.name === sname && s.venue === venue); X.state.userStrat = true;
       toast(`Saved the strategy "${sname}".`);
       if (a === "ml-bt") {
         const y0 = new Date(r.testStart).getUTCFullYear(), y1 = new Date(r.testEnd || Date.now()).getUTCFullYear();
