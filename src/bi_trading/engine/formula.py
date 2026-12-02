@@ -78,8 +78,10 @@ ENTRY_FIELDS = FIELDS + NO_HISTORY + ("price",)
 # The Polymarket venue's words, next to the Binance bar's own: a rule on a
 # five-minute market may mix candle indicators with the share price. The price
 # is the Up share's (a Down share is 1 - up_price); `minute` is how far into the
-# window the decision is (1 to 4) and `seconds_left` what remains of it.
-POLYMARKET_FIELDS = ("up_price", "down_price", "seconds_left", "minute")
+# window the decision is (1 to 4) and `seconds_left` what remains of it. `fair` is the
+# Up share's price implied by Bitcoin's own move since the window opened (`binary_price`),
+# and `move` that move in percent: `fair - up_price` is how far the market lags the move.
+POLYMARKET_FIELDS = ("up_price", "down_price", "seconds_left", "minute", "fair", "move")
 PM_ENTRY_FIELDS = FIELDS + ("price",) + POLYMARKET_FIELDS
 PM_EXIT_FIELDS = EXIT_FIELDS + FIELDS + POLYMARKET_FIELDS
 
@@ -89,6 +91,8 @@ FIELD_NOTES: dict[str, str] = {
     "down_price": "the price of a Down share, 0 to 1 (1 minus up_price)",
     "seconds_left": "seconds until the five-minute market settles",
     "minute": "minutes into the market when the rule is checked, 1 to 4",
+    "fair": "the Up share's price implied by Bitcoin's move since the window opened and its recent volatility, 0 to 1 (fair - up_price: how far the market lags)",
+    "move": "Bitcoin's change since the window opened, in percent",
     "open": "the bar's opening price",
     "high": "the bar's highest price",
     "low": "the bar's lowest price",

@@ -39,6 +39,9 @@ export const V = () => (state.venue === "Both" ? state.focus : state.venue);
 const isPM = () => V() === "Polymarket";
 export function normalize() {
   if (state.venue !== "Both") state.focus = state.venue;
+  // Greg is the strategy armed by default on Polymarket, picked once when the page loads; a later choice stays.
+  const greg = strategies.findIndex((x) => x.name === "Greg" && x.venue === "Polymarket");
+  if (!state.userStrat && !state.gregDone && V() === "Polymarket" && greg >= 0) { state.strat = greg; state.gregDone = true; }   // once: any later choice, however made, stays
   if (strategies[state.strat].venue !== V()) state.strat = strategies.findIndex((x) => x.venue === V());
 }
 const hl = (x) => `<div class="c hl-only">${x}</div>`, pm = (x) => `<div class="c pm-only">${x}</div>`;
@@ -50,8 +53,8 @@ const pmRules = {
   down: { text: "body = close - open\nminute >= 2 and up_price > 0.6 and body < 0", conds: [["minute", ">=", "2"], ["up_price", ">", "0.6"], ["body", "<", "0"]], live: [["up_price", "0.806"], ["body", "12.4"], ["minute", "2"], ["result", "FALSE"]] },
   exit: { join: "or", text: "pnl >= 25 or pnl <= -30 or seconds_left < 30", conds: [["pnl", ">=", "25"], ["pnl", "<=", "-30"], ["seconds_left", "<", "30"]], live: [["pnl", "+4.2"], ["price", "0.31"], ["seconds_left", "148"], ["result", "FALSE"]], noVar: true },
 };
-const pmKind = (w) => (["up_price", "down_price", "minute", "seconds_left"].includes(w) ? "pmv" : ["pnl", "price", "entry", "tp", "sl", "bars"].includes(w) ? "data" : /^\d/.test(w) || /^-?\d/.test(w) ? "math" : w === "body" ? "var" : "data");
-const pmTok = (text) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\b(and|or)\b/g, '<span style="color:var(--accent)">$1</span>').replace(/\b(up_price|down_price|minute|seconds_left)\b/g, '<span style="color:#7f9bff">$1</span>').replace(/\bbody\b/g, '<span style="color:#e87aa6">body</span>').replace(/\b(close|open|pnl|price)\b/g, '<span style="color:#8ab4ff">$1</span>').replace(/(?<![\w#>])(-?\d+(\.\d+)?)\b/g, '<span style="color:#5fd6d0">$1</span>');
+const pmKind = (w) => (["up_price", "down_price", "minute", "seconds_left", "fair", "move"].includes(w) ? "pmv" : ["pnl", "price", "entry", "tp", "sl", "bars"].includes(w) ? "data" : /^\d/.test(w) || /^-?\d/.test(w) ? "math" : w === "body" ? "var" : "data");
+const pmTok = (text) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\b(and|or)\b/g, '<span style="color:var(--accent)">$1</span>').replace(/\b(up_price|down_price|minute|seconds_left|fair|move)\b/g, '<span style="color:#7f9bff">$1</span>').replace(/\bbody\b/g, '<span style="color:#e87aa6">body</span>').replace(/\b(close|open|pnl|price)\b/g, '<span style="color:#8ab4ff">$1</span>').replace(/(?<![\w#>])(-?\d+(\.\d+)?)\b/g, '<span style="color:#5fd6d0">$1</span>');
 const F0 = () => (isPM()
   ? (() => { const r = pmRules[state.ruleSide] || pmRules.entry; return { v: r.noVar ? "" : "body", expr: "close - open", rhs: [["close", "data"], ["−", "math"], ["open", "data"]], cond: r.conds.flatMap(([a, o, b], n) => [...(n ? [[r.join || "and", "kw"]] : []), [a, pmKind(a)], [o, "math"], [b, pmKind(b)]]), conds: r.conds, text: r.text, live: r.live, tok: pmTok(r.text), noVar: r.noVar }; })()
   : { v: "band", expr: "bollinger_lower(close, 20, 2)", rhs: [["Boll low", "ind"]], cond: [["close", "data"], ["<", "math"], ["band", "var"], ["and", "kw"], ["volume", "data"], [">", "math"], ["0", "math"]], conds: [["close", "<", "band"], ["volume", ">", "0"]], text: "band = bollinger_lower(close, 20, 2)\nclose < band and volume > 0", live: [["close", "8.032e4"], ["band", "8.018e4"], ["volume", "5.05"], ["result", "FALSE"]], tok: null });
@@ -101,7 +104,7 @@ const explainWell = () => {
   const w = state.codeSel, N = NOTES.data;
   if (!w) return `<div class="well"><b class="sec" style="font-size:10px">About a word</b><div class="cap" style="margin-top:6px">Click a variable or a function to see what it is and how to write it.</div></div>`;
   const isFn = w in FUNCS, note = N?.notes?.[w] ?? "…", ex = isFn ? insertion(w).join("").replace(/,/g, ", ") : null;
-  const use = isFn ? `${ex}` : w === "model_p" ? "model_p >= 0.6" : ["pnl", "tp", "sl"].includes(w) ? (w === "pnl" ? "pnl >= tp or pnl <= -sl" : `pnl ${w === "tp" ? ">=" : "<="} ${w === "tp" ? "tp" : "-sl"}`) : ["entry", "bars", "price"].includes(w) && state.ruleSide === "exit" ? (w === "bars" ? "bars >= 12" : w === "price" ? "price > entry * 1.01" : "price < entry * 0.99") : isPM() && ["up_price", "down_price"].includes(w) ? `${w} < 0.4` : w === "minute" ? "minute >= 2" : w === "seconds_left" ? "seconds_left < 60" : `${w} > sma(${w}, 20)`;
+  const use = isFn ? `${ex}` : w === "model_p" ? "model_p >= 0.6" : w === "fair" ? "minute == 3 and fair - up_price >= 0.3" : w === "move" ? "move >= 0.1 and up_price < 0.6" : ["pnl", "tp", "sl"].includes(w) ? (w === "pnl" ? "pnl >= tp or pnl <= -sl" : `pnl ${w === "tp" ? ">=" : "<="} ${w === "tp" ? "tp" : "-sl"}`) : ["entry", "bars", "price"].includes(w) && state.ruleSide === "exit" ? (w === "bars" ? "bars >= 12" : w === "price" ? "price > entry * 1.01" : "price < entry * 0.99") : isPM() && ["up_price", "down_price"].includes(w) ? `${w} < 0.4` : w === "minute" ? "minute >= 2" : w === "seconds_left" ? "seconds_left < 60" : `${w} > sma(${w}, 20)`;
   return `<div class="well" style="display:grid;gap:6px"><b class="sec" style="font-size:10px">${esc(w)}${isFn ? "()" : ""}</b><span style="font-size:12px;line-height:1.45">${esc(note)}</span><span class="cap">How to write it</span><code class="mono" style="font-size:12px;background:var(--bg);padding:4px 6px;border-radius:5px">${esc(use)}</code>${isFn ? `<span class="cap">${FUNCS[w]} argument${FUNCS[w] === 1 ? "" : "s"}${w in FUNCS && !["abs", "sqrt", "log", "min", "max"].includes(w) && !EXIT_FUNCS.includes(w) ? " · entry rules only" : ""}</span>` : ""}</div>`;
 };
 const noIndicators = () => isPM() && state.ruleSide === "exit"; // a cash-out rule reads the bet and the market, no indicators
@@ -644,7 +647,7 @@ export async function engAct(a, render, toast) {
       else if (s._orig) { Object.assign(s, s._orig); delete s._orig; s.dirty = false; }
     }
     strategies.push({ venue, name: freshName("New strategy"), tf: pm ? "5m" : "1m", entry: "", exit: "", short_entry: "", pnl: null, note: "new strategy" });
-    state.strat = strategies.length - 1; state.ruleSide = "entry";
+    state.strat = strategies.length - 1; state.userStrat = true; state.ruleSide = "entry";
     if (location.hash !== "#builder") location.hash = "#builder";
     render(); return;
   }
@@ -657,7 +660,7 @@ export async function engAct(a, render, toast) {
     if (s.saved) { try { await api("/api/strategies/delete", { name: s.name }); } catch (e) { toast(e.message, true); return; } }
     strategies.splice(state.strat, 1);
     if (!strategies.some((x) => x.venue === venue)) strategies.push({ venue, name: "New strategy", tf: pm ? "5m" : "1m", entry: "", exit: "", short_entry: "", pnl: null });
-    state.strat = strategies.findIndex((x) => x.venue === venue);
+    state.strat = strategies.findIndex((x) => x.venue === venue); state.userStrat = true;
     toast(`Deleted "${s.name}".`); render(); return;
   }
   if (a === "eng-runbt") {

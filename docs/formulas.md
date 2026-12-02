@@ -80,11 +80,18 @@ a truth belongs is the author's business, and it evaluates nothing — that is t
 walk's job, later.
 
 **Polymarket rules** (the Builder with the venue switch on Polymarket) also know
-`up_price`, `down_price`, `minute` and `seconds_left`, next to the bar's fields, so one
+`up_price`, `down_price`, `minute`, `seconds_left`, `fair` and `move`, next to the bar's fields, so one
 rule can mix candle indicators with the share price; an exit rule sees them too, plus
 `price`, `entry`, `pnl`, `tp`, `sl` and `bars` for the open bet. They exist only in
 the Polymarket backtest ([polymarket-backtest.md](polymarket-backtest.md)); the
 Hyperliquid builder and the candle report reject them (`unknown name 'up_price'`).
+
+`fair` is the Up share's price implied by Bitcoin's own move since the window opened and its recent
+volatility (the model of `binary_price`), and `move` that move in percent, so `fair - up_price` is how
+far the market lags the move. Caution when backtesting it: the price history is a few last-trade
+samples a window, about 47 s old at a decision on average, so a large `fair - up_price` mostly measures
+that staleness (on samples younger than 10 s the gap's profit disappears). Trust it only with live
+prices, in paper trading.
 
 `formula.py` has no Qt and no candle data, so the same parser can drive the
 walk when the two are joined.

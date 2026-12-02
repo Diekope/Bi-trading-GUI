@@ -152,3 +152,18 @@ def test_when_both_rules_fire_together_neither_bets_that_minute() -> None:
     later = binary.run_binary(
         _candles(1), [row], _rule("minute >= 2"), None, P, entry_down=_rule("minute == 2"))
     assert later.trades[0].entry_minute == 3 and later.trades[0].side == "up"
+
+
+def test_fair_and_move_are_the_price_bitcoin_implies_and_its_move_since_the_open() -> None:
+    # a window that climbs a little each minute, then a flat one
+    closes = [100.0, 100.2, 100.4, 100.6, 100.8] + [100.0] * 5
+    frame = binary.build_frame(_candles(2, closes), [])
+    fair, move = frame.columns["fair"], frame.columns["move"]
+    assert move[0] == pytest.approx(0.0)
+    assert move[4] == pytest.approx(0.8)                  # (100.8 / 100.0 - 1) in percent
+    assert fair[3] >= fair[1] > 0.5                       # a rising window makes Up the likelier side
+    assert move[5:].max() == pytest.approx(0.0, abs=1e-9)
+    # a rule may name both
+    rule = _rule("minute == 3 and fair - up_price >= 0.1 and move > 0")
+    hits = binary.run_binary(_candles(2, closes), [_row(0, 1), _row(1, 0)], rule, None, P)
+    assert len(hits.trades) <= 1 and all(t.side == "up" for t in hits.trades)

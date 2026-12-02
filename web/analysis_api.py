@@ -95,6 +95,21 @@ def rule_now(body: dict) -> dict:
                 raise E.ApiError(f"{k}: the market has no value yet")
             for bar in bars:
                 bar[k] = float(v)
+        # the price Bitcoin's move since the window opened implies, as the backtest computes it
+        start = body.get("windowStart")
+        opened = next((b["open"] for b in bars if start is not None and b["timestamp"] >= int(start)), None)
+        if opened:
+            import numpy as np
+            from bi_trading.engine import binary_price
+
+            closes = np.array([b["close"] for b in bars])
+            sigma = binary_price.minute_sigma(closes)[-1]
+            fair = float(binary_price.fair_up(np.array([opened]), closes[-1:], np.array([sigma]), np.array([float(body["seconds_left"])]))[0])
+            for bar in bars:
+                bar["fair"], bar["move"] = fair, (closes[-1] / opened - 1.0) * 100.0
+        else:
+            for bar in bars:
+                bar["fair"] = bar["move"] = float("nan")
     model = str(body.get("model") or "").strip()
     note = ""
     if model:

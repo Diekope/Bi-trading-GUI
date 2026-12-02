@@ -57,7 +57,7 @@ export async function runAct(a, render, toast) {
         Object.assign(f0, { btFrom: String(i.years?.[0] ?? ""), btTo: String(i.years?.[1] ?? ""), hlCap: i.capital, hlFee: i.fee_pct, hlTpB: i.tp, hlSlB: i.sl, hlPos: i.position, hlSizing: i.sizing === "fixed" ? "Fixed $" : "Balance %", hlMaxCash: i.max_cash, hlSideB: i.side === "short" ? "Short" : "Long" });
         let k = X.strategies.findIndex((s) => s.venue === venue && s.name === r.strategy);
         if (k < 0) { X.strategies.push({ venue, name: r.strategy, tf: i.timeframe, entry: i.entry, exit: i.exit, short_entry: i.short_entry, model: i.model, pnl: null, note: "from a saved run" }); k = X.strategies.length - 1; }
-        X.state.strat = k;
+        X.state.strat = k; X.state.userStrat = true;
       }
       toast(r.note || `Loaded "${name}".`, !!r.note); render(); return;
     }

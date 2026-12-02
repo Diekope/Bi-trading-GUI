@@ -175,6 +175,9 @@ def build_frame(candles: dict[str, np.ndarray], history: Sequence) -> Frame:
     columns = dict(cols)
     columns["price"] = cols["close"]
     columns["up_price"] = up
+    # the price Bitcoin's own move implies, at every minute (not only where the real price is missing)
+    columns["fair"] = binary_price.fair_up(window_open, cols["close"], sigma, seconds_left) if n else np.array([])
+    columns["move"] = (cols["close"] / window_open - 1.0) * 100.0 if n else np.array([])
     columns["down_price"] = 1.0 - up
     columns["seconds_left"] = np.where(step == STEPS - 1, 0.0, seconds_left)
     columns["minute"] = (step + 1).astype(float)
@@ -303,7 +306,7 @@ def _exit_context(bid, entry_price, params, bars, cols, j) -> dict:
         "pnl": ratio * 100.0, "bars": float(bars),
     }
     for name in ("open", "high", "low", "close", "volume",
-                 "up_price", "down_price", "seconds_left", "minute"):
+                 "up_price", "down_price", "seconds_left", "minute", "fair", "move"):
         context[name] = float(cols[name][j])
     return context
 

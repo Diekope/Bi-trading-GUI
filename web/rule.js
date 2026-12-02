@@ -7,7 +7,7 @@ export const FUNCS = { abs: 1, sqrt: 1, log: 1, min: 2, max: 2, sma: 2, ema: 2, 
 const ARGS = { macd: ["close", "12", "26"], macd_signal: ["close", "12", "26", "9"], macd_hist: ["close", "12", "26", "9"], roc: ["close", "10"], atr: ["14"], atr_pct: ["14"], stoch_k: ["14"], stoch_d: ["14", "3"], williams_r: ["14"], donchian_upper: ["20"], donchian_lower: ["20"], vwap: ["20"], volume_ratio: ["20"], percent_b: ["close", "20", "2"], bandwidth: ["close", "20", "2"] };
 export const EXIT_FUNCS = ["abs", "sqrt", "min", "max"];
 export const OPS = ["<", "<=", ">", ">=", "==", "!="];
-export const PM_WORDS = ["up_price", "down_price", "minute", "seconds_left"];
+export const PM_WORDS = ["up_price", "down_price", "minute", "seconds_left", "fair", "move"];
 const COMPARE = new Set(OPS);
 const NAME = /^[A-Za-z_]\w*$/;
 const TOK = /(#[^\n]*)|(\d+\.\d*|\.\d+|\d+)|([A-Za-z_]\w*)|(<=|>=|==|!=|[<>+\-*/%^=(),])/y;
@@ -104,7 +104,7 @@ export function fromRows({ vars, join: j, rows }) {
 
 const WORDS = {
   open: "the open", high: "the high", low: "the low", close: "the close", volume: "the volume", price: "the price",
-  up_price: "the UP price", down_price: "the DOWN price", minute: "the minute", seconds_left: "the seconds left",
+  up_price: "the UP price", down_price: "the DOWN price", minute: "the minute", seconds_left: "the seconds left", fair: "the fair UP price", move: "Bitcoin's move in the window",
   pnl: "the trade's gain (%)", entry: "the entry price", tp: "the take profit", sl: "the stop loss", bars: "the bars held",
   model_p: "the model's P(up)", funding: "the funding", oi: "the open interest", spread: "the spread", liquidity: "the liquidity", days_left: "the days left",
 };

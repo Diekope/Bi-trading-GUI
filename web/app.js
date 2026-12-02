@@ -211,7 +211,7 @@ document.addEventListener("change", (e) => {
   if (dd.pickarch !== undefined) { openArch(e.target.value); render(); return; }
   if (dd.pickstr === "liveModel") { pickLiveModel(e.target.value); render(); return; }
   if (mbInput(e.target)) { render(); return; }
-  const f = e.target.dataset.flip; if (f) { state[f] = e.target.checked; render(); } const k = e.target.dataset.pick; if (k) { state[k] = Number(e.target.value); render(); } const ks = e.target.dataset.pickstr; if (ks) { state[ks] = e.target.value; state.logSel = -1; render(); } });
+  const f = e.target.dataset.flip; if (f) { state[f] = e.target.checked; render(); } const k = e.target.dataset.pick; if (k) { state[k] = Number(e.target.value); if (k === "strat") state.userStrat = true; render(); } const ks = e.target.dataset.pickstr; if (ks) { state[ks] = e.target.value; state.logSel = -1; render(); } });
 document.addEventListener("input", (e) => {
   lastInput = Date.now(); const d = e.target.dataset || {};
   if (d.bind) { state.form[d.bind] = e.target.value; if (d.bind === "logQ" || d.bind.startsWith("ml") || d.bind.startsWith("tr_") || d.bind.startsWith("bt_") || d.bind.startsWith("gen_") || d.bind === "wfFolds") render(); }

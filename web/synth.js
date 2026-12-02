@@ -24,5 +24,5 @@ export const strategies = [
 
 // The variables, grouped: a Polymarket rule reads the Binance candle and the share price, kept apart.
 export const dataGroups = (v) => (v === "Polymarket"
-  ? { "Candle · Binance": ["open", "high", "low", "close", "volume"], "Polymarket market": ["up_price", "down_price", "minute", "seconds_left"] }
+  ? { "Candle · Binance": ["open", "high", "low", "close", "volume"], "Polymarket market": ["up_price", "down_price", "minute", "seconds_left", "fair", "move"] }
   : { Data: ["open", "high", "low", "close", "volume", "model_p"] });

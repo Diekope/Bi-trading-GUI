@@ -148,6 +148,8 @@ _PM_ITEMS: tuple = (
     Item("down price", ("down_price",), "the Down share's price (1 minus up price)"),
     Item("minute", ("minute",), "minutes into the market, 1 to 4"),
     Item("seconds left", ("seconds_left",), "seconds until the market settles"),
+    Item("fair price", ("fair",), "the Up price implied by Bitcoin's move since the window opened"),
+    Item("move", ("move",), "Bitcoin's change since the window opened, in percent"),
 )
 _BAR_ITEMS: tuple = (
     Item("close", ("close",), "the bar's closing price"),
