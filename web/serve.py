@@ -47,7 +47,16 @@ ALLOWED = {
 }
 MAX_BODY = 64 * 1024
 # The engine reads the candle store; this worktree may have none, so fall back to the main checkout's.
-if not os.environ.get("BI_TRADING_DATA"):
+def _configured_folder() -> str:
+    try:
+        from bi_trading.state.settings import configured_data_folder
+
+        return configured_data_folder()
+    except Exception:
+        return ""
+
+
+if not os.environ.get("BI_TRADING_DATA") and not _configured_folder():  # Settings -> Data folder wins when it is set
     for _candidate in (ROOT.parent / "data" / "candles", ROOT.parent.parent / "bi-trading" / "data" / "candles"):
         if any(_candidate.glob("*.parquet")):
             os.environ["BI_TRADING_DATA"] = str(_candidate)
@@ -156,6 +165,14 @@ class Handler(SimpleHTTPRequestHandler):
             if origin and origin not in (f"http://localhost:{self.server.server_port}", f"http://127.0.0.1:{self.server.server_port}"):
                 self._send(403, b'{"error":"cross-origin request refused"}')
                 return
+            if self.path.startswith("/api/live/") and self.path != "/api/live/status":
+                # Real orders: the request must come from this page itself (an Origin that matches, and a Host
+                # that is this server's own, which closes DNS rebinding), never from a script that sends neither.
+                port = self.server.server_port
+                ok = (f"http://localhost:{port}", f"http://127.0.0.1:{port}")
+                if origin not in ok or self.headers.get("Host") not in (f"localhost:{port}", f"127.0.0.1:{port}"):
+                    self._send(403, b'{"error":"live orders only from this page"}')
+                    return
             self._api("POST")
         elif self.path.startswith("/__proxy/"):
             self._proxy("POST")

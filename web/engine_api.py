@@ -179,7 +179,7 @@ def save_strategy(body: dict) -> dict:
     _rule(exit_, PM_EXIT_FIELDS if pm else EXIT_FIELDS, FUNCTIONS if pm else EXIT_FUNCTIONS, what="exit")
     saved = strategies.save(strategies.SavedStrategy(
         name=name, timeframe=str(body.get("timeframe") or "1m"), entry=entry, exit=exit_,
-        side="long", short_entry=short,
+        side="long", short_entry=short, model=str(body.get("model") or "").strip(),
     ))
     return {"saved": name, "count": len(saved)}
 
@@ -286,6 +286,7 @@ def run_polymarket_inputs(body: dict):
         first_minute=int(_num(body, "first_minute", 1, 1, 4)),
         half_spread=_num(body, "half_spread_cents", 1, 0, 50) / 100,
         fee_pct=_num(body, "fee_pct", 0, 0, 50), tp=_num(body, "tp", 0, 0, 10_000), sl=_num(body, "sl", 0, 0, 100),
+        max_stake=_num(body, "max_stake", 500, 0, 1e12),
     )
     first, last = _span(body, polymarket_history.HISTORY_START_MS)
     bars = load_candles(first, last)
@@ -499,7 +500,11 @@ def _pm_snapshot(p: dict, body: dict) -> dict:
         "stats": {"bets": len(trades), "markets": n, "winRate": sum(t.won for t in trades) / len(trades) if trades else 0.0,
                   "roi": pnl / staked if staked else 0.0, "pnl": pnl, "equity": eq[-1], "maxDD": dd,
                   "early": sum(1 for t in trades if t.exit_minute < binary.STEPS),
-                  "realEntries": sum(t.real_price for t in trades), "estimated": sum(t.estimated_outcome for t in trades)},
+                  "realEntries": sum(t.real_price for t in trades), "estimated": sum(t.estimated_outcome for t in trades),
+                  # How well the share price called the outcome: the mean squared gap between the price paid for a side and
+                  # whether that side won (0 is perfect, 0.25 is a coin).
+                  "brier": (sum((t.entry_price - (1.0 if t.won else 0.0)) ** 2 for t in trades) / len(trades)) if trades else None,
+                  "wins": sum(1 for t in trades if t.won), "losses": sum(1 for t in trades if not t.won)},
         "baselines": {side: {"roi": (b[-1] / cap - 1) * 100 if b else 0.0} for side, b in base.items()},
         "curves": {"strategy": _thin(pct(eq)), "up": _thin(pct(base["up"])), "down": _thin(pct(base["down"])), "drawdown": _thin(ddc)},
         "reasons": sorted(({"label": k, "count": v, "share": v / (len(trades) or 1)} for k, v in reasons.items()), key=lambda x: -x["count"]),
@@ -510,6 +515,28 @@ def _pm_snapshot(p: dict, body: dict) -> dict:
             for t in trades[-rows:][::-1]
         ],
     }
+
+
+def _walk_params(body: dict) -> dict:
+    """The walk's money and costs: what the page sends, over the desktop app's own Backtest defaults (settings.json)."""
+    from dataclasses import asdict
+
+    from bi_trading.state.settings import Settings
+
+    d = asdict(Settings.load().backtest)
+    d.pop("venues", None)
+    params = {
+        **d,
+        "initial_capital": _num(body, "capital", d["initial_capital"], 1), "tp": _num(body, "tp", d["tp"], 0, 1000),
+        "sl": _num(body, "sl", d["sl"], 0, 100), "position": _num(body, "position", d["position"], 0, 1e9),
+        "sizing": "fixed" if body.get("sizing") == "fixed" else "balance",
+        "cash": _num(body, "max_cash", d["cash"], 0, 1e12), "fee": _num(body, "fee_pct", d["fee"], 0, 10),
+        "slippage": _num(body, "slippage", d["slippage"], 0, 100), "hold": int(_num(body, "hold", d["hold"], 0, 1_000_000)),
+        "warmup": int(_num(body, "warmup", d["warmup"], 0, 1_000_000)),
+        "dyn_tp_reverse": _num(body, "reverse", d["dyn_tp_reverse"], 0, 100),
+        "dynamic_tp": bool(body["dynamic_tp"]) if "dynamic_tp" in body else bool(d["dynamic_tp"]),
+    }
+    return params
 
 
 def play_start(body: dict) -> dict:
@@ -537,17 +564,15 @@ def play_start(body: dict) -> dict:
     years = [y for y in range(y0, y1 + 1) if y in have]
     if not years:
         raise ApiError(f"no candles on disk for {y0}–{y1} (looked in {candles.candles_dir()})")
-    params = {
-        "initial_capital": _num(body, "capital", 10_000, 1), "tp": _num(body, "tp", 2, 0, 1000),
-        "sl": _num(body, "sl", 1, 0, 100), "position": _num(body, "position", 10, 0, 1e9),
-        "sizing": "fixed" if body.get("sizing") == "fixed" else "balance",
-        "cash": _num(body, "max_cash", 2000, 0, 1e12), "fee": _num(body, "fee_pct", 0.06, 0, 10),
-    }
+    params = _walk_params(body)
     side = "both" if short_entry is not None and body.get("side") != "short" else ("short" if body.get("side") == "short" else "long")
+    model = str(body.get("model") or "").strip()
     session = build_session(years, params, "formula", tf, entry_formula=entry, exit_formula=exit_,
-                            side=side, short_entry_formula=short_entry)
+                            side=side, short_entry_formula=short_entry, model=model)
     pid = _keep({"s": session, "lock": threading.Lock(),
-                 "meta": {"years": [y0, y1], "timeframe": tf, "exit": exit_text, "capital": params["initial_capital"]}})
+                 "meta": {"years": [y0, y1], "timeframe": tf, "exit": exit_text, "capital": params["initial_capital"],
+                          "entry": str(body.get("entry") or ""), "short_entry": str(body.get("short_entry") or ""),
+                          "side": side, "model": model, "strategy": str(body.get("strategy") or ""), "params": params}})
     return {"id": pid, **_snapshot(PLAYS[pid], body)}
 
 
@@ -601,7 +626,7 @@ def _snapshot(p: dict, body: dict) -> dict:
         },
         "curves": {"strategy": _thin(pct(s.strategy_curve)), "random": _thin(pct(s.random_curve)), "hold": _thin(pct(s.benchmark))},
         "reasons": sorted(({"label": words.get(k, k), "count": v, "share": v / (len(log) or 1)} for k, v in reasons.items()), key=lambda x: -x["count"]),
-        "tradeRows": [{"n": len(log) - k, "in": _iso(t[0]), "out": _iso(t[3]), "side": t[12], "inPx": t[2], "outPx": t[5],
+        "tradeRows": [{"n": len(log) - k, "in": _iso(t[0]), "out": _iso(t[3]), "inMs": int(t[0]), "outMs": int(t[3]), "side": t[12], "inPx": t[2], "outPx": t[5],
                        "pnl": round(t[6] * 100, 3), "usd": round(t[8], 2), "reason": words.get(t[9], t[9])}
                       for k, t in enumerate(reversed(log[-int(_num(body, "rows", 100, 0, MAX_ROWS)):]))],
     }
@@ -620,3 +645,13 @@ ROUTES = {
     ("POST", "/api/play/end"): play_end,
     ("POST", "/api/strategies/delete"): delete_strategy,
 }
+
+
+# The ML builder, saved runs, the candle download and live orders live in their own modules.
+for _name in ("ml_api", "data_api", "live_api", "settings_api", "analysis_api"):
+    try:
+        ROUTES.update(__import__(_name).ROUTES)
+    except Exception as _exc:  # the engine still serves; the missing routes answer 404 and the page says so
+        import sys
+
+        print(f"engine_api: {_name} not loaded: {type(_exc).__name__}: {_exc}", file=sys.stderr)

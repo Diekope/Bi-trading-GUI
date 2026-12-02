@@ -221,10 +221,36 @@ def test_the_fields_and_functions_are_the_expected_set() -> None:
         "abs", "sqrt", "log", "min", "max", "sma", "ema", "rsi",
         "highest", "lowest", "stdev", "zscore", "change", "shift",
         "bollinger_lower", "bollinger_middle", "bollinger_upper",
+        # signal measures, rewritten into the functions above when a rule is parsed
+        "macd", "macd_signal", "macd_hist", "roc", "atr", "atr_pct", "stoch_k",
+        "stoch_d", "williams_r", "donchian_upper", "donchian_lower", "vwap",
+        "volume_ratio", "percent_b", "bandwidth",
     }
     # Every entry is a (min, max) arity pair that makes sense.
     for low, high in FUNCTIONS.values():
-        assert 1 <= low <= high <= 3
+        assert 1 <= low <= high <= 4
+
+
+def test_signal_measures_are_rewritten_into_base_functions() -> None:
+    from bi_trading.engine import formula as f
+
+    def calls(node) -> set[str]:
+        if isinstance(node, f.Call):
+            return {node.func}.union(*(calls(a) for a in node.args))
+        if isinstance(node, f.Unary):
+            return calls(node.operand)
+        if isinstance(node, f.Binary):
+            return calls(node.left) | calls(node.right)
+        return set()
+
+    for name in ("macd", "macd_signal", "macd_hist", "roc", "atr", "atr_pct", "stoch_k",
+                 "stoch_d", "williams_r", "donchian_upper", "donchian_lower", "vwap",
+                 "volume_ratio", "percent_b", "bandwidth"):
+        low, _ = FUNCTIONS[name]
+        args = ", ".join(["close"] * low) if low > 1 else "14"
+        formula = parse(f"{name}({args}) > 0" if low == 1 else f"{name}({args}) > 0")
+        assert calls(formula.condition).isdisjoint(f._COMPOSITES), name
+        assert formula.source.startswith(name)
 
 
 def test_every_function_in_the_catalogue_actually_checks() -> None:
