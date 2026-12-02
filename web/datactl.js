@@ -76,7 +76,18 @@ async function dlPoll() {
   try { E.status = await api("/api/status"); } catch { /* the figures refresh on the next boot */ }
   X.rerender();
 }
+// Are the Binance candles all on disk? Every year since 2018 within 1.5% of a full year (2017 starts in August), and this year up to the last day.
+export function candlesComplete() {
+  const rows = new Map((E.status?.candles || []).map((c) => [c.year, c.rows])), now = new Date(), y0 = now.getUTCFullYear();
+  if (!E.status || !rows.has(2017)) return false;
+  for (let y = 2018; y <= y0; y++) {
+    const full = y < y0 ? (y % 4 === 0 ? 366 : 365) * 1440 : (Date.now() - Date.UTC(y0, 0, 1)) / 60000;
+    if ((rows.get(y) ?? 0) < full * (y < y0 ? 0.985 : 0.99) - (y < y0 ? 0 : 1440)) return false;
+  }
+  return true;
+}
 export function downloadPanel() {
+  if (!E.status || candlesComplete()) return `<span class="cap">${E.status ? "Candles are up to date." : ""}</span>`;
   const now = new Date().getUTCFullYear(), have = new Map((E.status?.candles || []).map((c) => [c.year, c.rows]));
   const all = Array.from({ length: now - 2016 }, (_, k) => String(2017 + k)), s = D.s, run = s?.state === "running";
   const a = Number(f("dlFrom", String(now))), b = Number(f("dlTo", String(now)));
@@ -347,13 +358,13 @@ import { placePM, placeHL, P, dayPnl, equity, save } from "./paper.js";
 // equity; real: the account's free cash). The backtest has its own "Stake % of equity" (pmStake).
 export function pmStake() {
   const v = Number(f("pmLiveStake", 20)) || 0;
-  if (f("pmStakeMode", "$") !== "% of capital") return v;
+  if (!String(f("pmStakeMode", "$")).startsWith("%")) return v;
   const base = X.state.live ? LB.pm?.free : equity(X.feed, "Polymarket");
   return base > 0 ? Math.floor(base * v) / 100 : 0;
 }
 export function stakeBox(style) {
-  const pct = f("pmStakeMode", "$") === "% of capital", amount = pmStake();
-  return `<input type="text" ${bind("pmLiveStake", pct ? 1.5 : 20)} style="${style}"><select data-bind="pmStakeMode"><option ${pct ? "" : "selected"}>$</option><option ${pct ? "selected" : ""}>% of capital</option></select>${pct ? `<span class="cap mono" title="the stake this percent gives now">= $${amount.toFixed(2)}</span>` : ""}`;
+  const pct = String(f("pmStakeMode", "$")).startsWith("%"), amount = pmStake();
+  return `<input type="text" ${bind("pmLiveStake", pct ? 1.5 : 20)} style="${style}"><select data-bind="pmStakeMode" title="Stake as a fixed amount ($) or as a percent of the capital (%)" style="width:50px;padding:2px 4px"><option ${pct ? "" : "selected"}>$</option><option ${pct ? "selected" : ""}>%</option></select>${pct ? `<span class="cap mono" title="the stake this percent gives now">= $${amount.toFixed(2)}</span>` : ""}`;
 }
 
 export const AU = { res: null, sig: "", at: 0, busy: false, prev: {}, fired: {}, warned: false };
