@@ -12,7 +12,7 @@ import { initMl, loadMl, mlHtml, modelHtml, modelFoot, mlSeries, liveModelCard, 
 import { initData, stakeBox, bookPanel, runsStoreCard, downloadPanel, pmDownloadPanel, tradingCard, ruleChip, backtestCard, generalCard, S2, settingsFoot, keyRows, LB, liveTotals, liveDay, liveStart, liveSeries } from "./datactl.js";
 import { logEvent } from "./feeds.js";
 
-export const state = { tf: "1m", btTf: "1m", vol: true, bb: false, strat: 3, ruleSide: "entry", mode: "Formula", res: "Overview", btTab: "Overview", logSel: -1, logSrc: "All", model: "Gradient boosting", autobet: false, mlSel: 0, view: "Visual", sec: "x", venue: "Both", focus: "Hyperliquid", live: 0, side: "Long", pfTab: "All", coin: "HYPE", form: {}, pmSel: "UP", btcSpan: "1m" };
+export const state = { tf: "1m", btTf: "1m", vol: true, bb: false, strat: 3, ruleSide: "entry", mode: "Formula", res: "Overview", btTab: "Overview", logSel: -1, logSrc: "All", model: "Gradient boosting", autobet: false, readMode: "Every second", mlSel: 0, view: "Visual", sec: "x", venue: "Both", focus: "Hyperliquid", live: 0, side: "Long", pfTab: "All", coin: "HYPE", form: {}, pmSel: "UP", btcSpan: "1m" };
 
 const p2 = (n, w = 2) => String(n).padStart(w, "0");
 // The log rows on screen: every filter of the toolbar applies (source, origin, level, strategy, search);
@@ -449,7 +449,7 @@ export const views = {
     rows: "1fr",
     foot: () => (state.venue === "Both" ? bothBars() : state.venue === "Hyperliquid"
       ? `<div class="bar-foot row" style="flex:1"><span class="tag">Strategy</span>${livePick()}<span class="tag">close</span><b>${pxFmt(hlData().candles.at(-1)?.c)}</b>${ruleChip()}<div class="field" style="flex:1;font:12px var(--ui);color:var(--muted)">${(() => { const o = state.live ? (feed.hl.account?.positions || []).map((p) => `${p.coin} ${p.size > 0 ? "Long" : "Short"}`) : P.positions.filter((p) => p.venue === "Hyperliquid").map((p) => `${p.coin} ${p.side} ${p.lev}x`); return o.length ? `${state.live ? "Live" : "Paper"} positions: ${o.length} · ${[...new Set(o)].join(", ")}` : `${state.live ? "Live" : "Paper"} positions: none`; })()}</div>${ck("Auto-trade", state.autobet, "autobet")}${modeBadge()}</div>`
-      : `<div class="bar-foot row" style="flex:1"><span class="tag">Strategy</span>${livePick()}${ruleChip()}<span style="flex:1"></span>${ck("Auto-bet", state.autobet, "autobet")}${stakeBox("width:70px;text-align:right")}${modeBadge()}<button class="btn up ${state.pmSel === "UP" ? "sel" : ""}" data-act="pm-UP">Bet UP ${cents(pmData().up.ask)}</button><button class="btn down ${state.pmSel === "DOWN" ? "sel" : ""}" data-act="pm-DOWN">Bet DOWN ${cents(pmData().down.ask)}</button></div>`),
+      : `<div class="bar-foot row" style="flex:1"><span class="tag">Strategy</span>${livePick()}${ruleChip()}<span style="flex:1"></span><span class="cap" title="Every second: the rule is read each second on the candle in formation, at its open and at its close. Closed candle: only on the last finished minute, as the backtest does.">Read</span>${pills("readMode", ["Every second", "Closed candle"])}${ck("Auto-bet", state.autobet, "autobet")}${stakeBox("width:70px;text-align:right")}${modeBadge()}<button class="btn up ${state.pmSel === "UP" ? "sel" : ""}" data-act="pm-UP">Bet UP ${cents(pmData().up.ask)}</button><button class="btn down ${state.pmSel === "DOWN" ? "sel" : ""}" data-act="pm-DOWN">Bet DOWN ${cents(pmData().down.ask)}</button></div>`),
   },
 
   builder: {

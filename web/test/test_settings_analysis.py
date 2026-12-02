@@ -133,13 +133,20 @@ class Analysis(unittest.TestCase):
         rows = [{"t": open_min - (5 - i) * 60_000, "o": 100.0 + i, "h": 101.0 + i, "l": 99.0 + i, "c": 100.5 + i, "v": 10.0} for i in range(5)]
         rows.append({"t": open_min, "o": 105.0, "h": 105.1, "l": 105.0, "c": 105.05, "v": 0.2})     # a few seconds of the minute in progress
         real = ml_api._binance
-        ml_api._binance = lambda tf: rows
+        ml_api._binance = lambda tf, ttl=4.0: rows
         try:
             body = {"venue": "Polymarket", "entry": "volume >= 5", "up_price": 0.5, "down_price": 0.5, "minute": 1, "seconds_left": 200,
                     "windowStart": open_min - 60_000}
             out = analysis_api.rule_now(body)
             self.assertTrue(out["entry"]["truth"])               # the closed minute has volume 10, the open one 0.2
             self.assertAlmostEqual(out["price"], rows[-2]["c"])
+            self.assertEqual(out["read"], "closed")
+            # asked to read every second, the same call takes the candle in formation: its own few seconds of volume
+            live = analysis_api.rule_now({**body, "forming": True})
+            self.assertFalse(live["entry"]["truth"])
+            self.assertEqual(live["read"], "forming")
+            self.assertAlmostEqual(live["price"], rows[-1]["c"])
+            self.assertAlmostEqual(live["barVolume"], 0.2)
         finally:
             ml_api._binance = real
 

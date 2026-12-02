@@ -401,14 +401,17 @@ function ruleBody(s) {
   const d = X.pmData(); if (!d.live) return null;
   const secs = Math.max(0, Math.round((d.endMs - Date.now()) / 1000)), minute = Math.floor((Date.now() - d.startMs) / 60000);
   if (d.up.ask == null || d.down.ask == null) return null;
-  return { ...body, up_price: d.up.ask, down_price: d.down.ask, minute: Math.min(4, Math.max(1, minute)), seconds_left: secs, windowStart: d.startMs, _slug: d.slug, _early: minute < 1 };
+  // Every second reads the candle in formation (open, high, low, close and volume so far). The first second of a
+  // minute reads the one that has just closed, so each candle is also read at its close.
+  const second = X.state.readMode !== "Closed candle", forming = second && (Date.now() - d.startMs) % 60000 >= 1500;
+  return { ...body, forming, up_price: d.up.ask, down_price: d.down.ask, minute: Math.min(4, Math.max(1, minute)), seconds_left: secs, windowStart: d.startMs, _slug: d.slug, _early: minute < 1 };
 }
 export const autoStrategy = () => (X.state.autobet && X.state.venue !== "Both" ? armed()?.name ?? null : null);
 // Runs on every screen, not only on Live: a strategy left armed keeps betting while another page is open.
 export function autoTick() {
   if (X.state.venue === "Both") return;
   const s = armed(); if (!s) { AU.res = null; return; }
-  if (AU.busy || Date.now() - AU.at < 5000) return;
+  if (AU.busy || Date.now() - AU.at < (X.state.readMode === "Closed candle" ? 5000 : 900)) return;
   const body = ruleBody(s); if (!body) { AU.res = { err: "waiting for the live market" }; return; }
   const { _slug, _early, ...send } = body; AU.busy = true; AU.at = Date.now();
   api("/api/rule/now", send).then((r) => { AU.res = { ...r, at: Date.now(), strat: s.name }; if (X.state.autobet && !_early) fire(s, r, _slug); })
@@ -443,5 +446,5 @@ export function ruleChip() {
   if (!r) return `<span class="cap">rule: checking…</span>`;
   if (r.err) return `<span class="cap" title="${X.esc(r.err)}">rule: <span class="down">${X.esc(r.err.slice(0, 40))}</span></span>`;
   const both = X.isPM();
-  return `<span class="cap" title="read on the newest bar by the engine${r.note ? " · " + X.esc(r.note) : ""}">rule now: ${s.entry?.trim() ? `${both ? "UP " : ""}${w(r.entry?.truth)}` : ""}${both && s.short_entry?.trim() ? ` DOWN ${w(r.short_entry?.truth)}` : !both && s.short_entry?.trim() ? ` short ${w(r.short_entry?.truth)}` : ""}</span>`;
+  return `<span class="cap" title="read by the engine on the ${r.read === "forming" ? "candle in formation" : r.read === "closed" ? "last closed candle" : "newest bar"}${r.note ? " · " + X.esc(r.note) : ""}">rule now: ${s.entry?.trim() ? `${both ? "UP " : ""}${w(r.entry?.truth)}` : ""}${both && s.short_entry?.trim() ? ` DOWN ${w(r.short_entry?.truth)}` : !both && s.short_entry?.trim() ? ` short ${w(r.short_entry?.truth)}` : ""}</span>`;
 }
