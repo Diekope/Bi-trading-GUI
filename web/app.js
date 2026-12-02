@@ -1,6 +1,6 @@
 import { views, state, logSelected, undoRule, openTrade, draw, normalize, latency, balances, paintAll, engAct, setSField, setRerender, setToast, setAutoRun, pan } from "./views.js";
 import { mlAct, mbInput, openArch, pickLiveModel } from "./mlview.js";
-import { runAct, dlAct, settingsAct, liveAct, liveTick, liveDay, autoTick, paperGuard } from "./datactl.js";
+import { runAct, dlAct, pdAct, settingsAct, liveAct, liveTick, liveDay, autoTick, paperGuard } from "./datactl.js";
 import { boot, heartbeat, E } from "./engine.js";
 import { formulaClick, formulaInput, rulesClick, rulesInput, installDnD } from "./builder.js";
 import { feed, events, onChange, startHL, startPM, startBinance, logEvent, restoreLog, clearLog, detectProxy, endpoints, health } from "./feeds.js";
@@ -122,6 +122,7 @@ function act(a) {
   if (a.startsWith("dl-")) { dlAct(a, render, toast); return; }
   if (a === "set-trading" || a.startsWith("set-") || a.startsWith("key-") || a.startsWith("acct-")) { settingsAct(a, render, toast); return; }
   if (a.startsWith("cancel-")) { if (cancelLimit(Number(a.slice(7)))) { toast("Limit order cancelled."); render(); } return; }
+  if (a.startsWith("pd-")) { pdAct(a, render, toast); return; }
   if (a.startsWith("trade-")) { openTrade(Number(a.slice(6))); return; }
   if (a === "f-undo") { if (undoRule()) render(); return; }
   if (a === "log-copy") { const r = logSelected(); if (r) { const text = `${r.time}  ${r.level}  ${r.source}  ${r.origin}  ${r.event}${r.latency != null ? "  " + r.latency + " ms" : ""}  ${r.message}`; (navigator.clipboard?.writeText(text) ?? Promise.reject()).then(() => toast("Copied."), () => toast("The browser refused the clipboard.", true)); } return; }
@@ -143,10 +144,11 @@ function act(a) {
   if (a === "live-close" || (state.live && (a.startsWith("pm-") || a.startsWith("hl-")))) { liveAct(a, render, toast); return; }
   if (state.live && !a.startsWith("close-")) return;
   // Paper orders wait out a round trip, then fill against the book as it is then.
-  const venueMs = a.startsWith("pm-") ? feed.pm.latency : a.startsWith("hl-") ? feed.hl.latency : null;
+  const closing = a.startsWith("close-") ? P.positions.find((p) => p.id === Number(a.slice(6))) : null;   // a sale waits like a purchase
+  const venueMs = a.startsWith("pm-") || closing?.venue === "Polymarket" ? feed.pm.latency : a.startsWith("hl-") || closing?.venue === "Hyperliquid" ? feed.hl.latency : null;
   const delay = state.paperMeasured && venueMs != null ? Math.round(venueMs) : Math.max(0, Number(f.paperDelay ?? 400) || 0);
-  if (!state.live && delay > 0 && (a.startsWith("pm-") || a.startsWith("hl-")) && !act.waiting) {
-    toast(`Order sent: fills in ${delay} ms (${state.paperMeasured && venueMs != null ? "measured latency" : "paper delay, Settings"}).`);
+  if (!state.live && delay > 0 && (a.startsWith("pm-") || a.startsWith("hl-") || closing) && !act.waiting) {
+    toast(`${closing ? "Sale" : "Order"} sent: fills in ${delay} ms (${state.paperMeasured && venueMs != null ? "measured latency" : "paper delay, Settings"}).`);
     setTimeout(() => { act.waiting = true; setDelay(delay); try { act(a); } finally { act.waiting = false; } }, delay);
     return;
   }

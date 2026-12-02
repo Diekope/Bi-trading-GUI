@@ -85,6 +85,30 @@ export function downloadPanel() {
     ${run ? `<button class="btn sm" data-act="dl-stop">Stop</button>` : `<button class="btn sm accent" data-act="dl-start">Download</button>`}</div>
     <span class="cap" style="line-height:1.5">${run ? `downloading ${s.year}… ${rows}` : s?.state === "done" ? `<span class="up">Done.</span> ${rows}` : s?.state === "stopped" ? `Stopped (what arrived is kept). ${rows}` : s?.state === "failed" ? `<span class="down">${X.esc(s.error)}</span> ${rows}` : "Binance BTC/USDT 1m, from 2017. A year resumes from its last stored candle."} ${[...have.keys()].length ? "" : ""}</span>`;
 }
+// -- Polymarket price history (five-minute markets since 2026-02-12), resumable ------------------------------
+
+export const PD = { s: null };
+async function pdPoll() {
+  while (PD.s?.state === "running") {
+    try { PD.s = await api("/api/data/polymarket/status"); } catch (e) { PD.s = { state: "failed", error: e.message }; }
+    X.rerender();
+    if (PD.s.state === "running") await new Promise((r) => setTimeout(r, 2000));
+  }
+  try { E.status = await api("/api/status"); } catch { /* the figures refresh on the next boot */ }
+  X.rerender();
+}
+export function pmDownloadPanel() {
+  const s = PD.s, run = s?.state === "running";
+  if (!s) api("/api/data/polymarket/status").then((d) => { PD.s = d; if (d.state === "running") pdPoll(); X.rerender(); }).catch(() => { PD.s = { state: "idle" }; });
+  const pct = s?.total ? Math.round((s.done / s.total) * 100) : 0;
+  return `<div class="row" style="gap:8px;align-items:center">${run ? `<button class="btn sm" data-act="pd-stop">Stop</button>` : `<button class="btn sm accent" data-act="pd-start">Download Polymarket prices</button>`}<span class="cap">${run ? `${X.n0(s.done)} of ${X.n0(s.total)} windows (${pct}%)` : s?.state === "done" ? `<span class="up">Done.</span>` : s?.state === "stopped" ? "Stopped (what arrived is kept)." : s?.state === "failed" ? `<span class="down">${X.esc(s.error)}</span>` : "Resumes from the last window on disk."}</span></div>${run ? `<div class="progress" style="height:6px"><i style="width:${pct}%"></i></div>` : ""}`;
+}
+export async function pdAct(a, render, toast) {
+  try {
+    if (a === "pd-start") { PD.s = await api("/api/data/polymarket", {}); render(); pdPoll(); return; }
+    if (a === "pd-stop") { await api("/api/data/polymarket/stop", {}); toast("Stopping: what arrived is kept."); }
+  } catch (e) { toast(e.message, true); render(); }
+}
 export async function dlAct(a, render, toast) {
   try {
     if (a === "dl-start") {
