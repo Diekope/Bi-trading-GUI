@@ -34,7 +34,7 @@ export async function runAct(a, render, toast) {
     if (a === "run-save") {
       const P = E.play?.[venue]; if (!P?.id) return;
       const name = String(f("runName", `${P.strategy} ${String(P.label || "").replace(/\s*·.*/, "")}`)).trim();
-      const inputs = pm ? { span: f("btSpanPM", "All history"), side: f("pmSide", "Bet UP"), cap: f("pmCap", 1000), stake: f("pmStake", 5), minute: f("pmMin", 1), spread: f("pmSpread", 1), fee: f("pmFee", 0), tp: f("pmTp", 0), sl: f("pmSl", 0) } : {};
+      const inputs = pm ? { span: f("btSpanPM", "All history"), cap: f("pmCap", 1000), stake: f("pmStake", 5), minute: f("pmMin", 1), spread: f("pmSpread", 1), fee: f("pmFee", 0), tp: f("pmTp", 0), sl: f("pmSl", 0) } : {};
       await api("/api/runs/save", { id: P.id, name, strategy: P.strategy, label: P.label, inputs });
       toast(`Saved the run "${name}".`); await loadRuns(true); return;
     }
@@ -51,7 +51,7 @@ export async function runAct(a, render, toast) {
       (E.play ??= {})[venue] = { strategy: r.strategy, label, running: false, starting: false, snap: r.snapshot, logged: true, loaded: name, err: r.note || "" };
       const i = r.inputs;
       if (pm) {
-        Object.assign(f0, { btSpanPM: i.span ?? "All history", pmSide: i.side ?? "Bet UP", pmCap: i.cap, pmStake: i.stake, pmMin: i.minute, pmSpread: i.spread, pmFee: i.fee, pmTp: i.tp, pmSl: i.sl });
+        Object.assign(f0, { btSpanPM: i.span ?? "All history", pmCap: i.cap, pmStake: i.stake, pmMin: i.minute, pmSpread: i.spread, pmFee: i.fee, pmTp: i.tp, pmSl: i.sl });
       } else {
         X.state.btTf = i.timeframe || X.state.btTf;
         Object.assign(f0, { btFrom: String(i.years?.[0] ?? ""), btTo: String(i.years?.[1] ?? ""), hlCap: i.capital, hlFee: i.fee_pct, hlTpB: i.tp, hlSlB: i.sl, hlPos: i.position, hlSizing: i.sizing === "fixed" ? "Fixed $" : "Balance %", hlMaxCash: i.max_cash, hlSideB: i.side === "short" ? "Short" : "Long" });
@@ -97,16 +97,28 @@ async function pdPoll() {
   try { E.status = await api("/api/status"); } catch { /* the figures refresh on the next boot */ }
   X.rerender();
 }
+const AUTO_MIN = 50;   // download by itself once more than this many markets are missing
+// Checked at boot and every ten minutes: a download starts on its own unless one runs or the person stopped it.
+export async function pdAuto() {
+  try {
+    const s = await api("/api/data/polymarket/status");
+    if (s.state === "running") { PD.s = s; if (!PD.polling) { PD.polling = true; pdPoll().finally(() => { PD.polling = false; }); } return; }
+    PD.s = { ...s, state: PD.s?.state === "stopped" ? "stopped" : s.state };
+    if (!PD.stopped && (s.missing ?? 0) > AUTO_MIN) { PD.s = await api("/api/data/polymarket", {}); PD.polling = true; pdPoll().finally(() => { PD.polling = false; }); }
+    X.rerender();
+  } catch { /* offline: the next check tries again */ }
+}
 export function pmDownloadPanel() {
   const s = PD.s, run = s?.state === "running";
   if (!s) api("/api/data/polymarket/status").then((d) => { PD.s = d; if (d.state === "running") pdPoll(); X.rerender(); }).catch(() => { PD.s = { state: "idle" }; });
   const pct = s?.total ? Math.round((s.done / s.total) * 100) : 0;
-  return `<div class="row" style="gap:8px;align-items:center">${run ? `<button class="btn sm" data-act="pd-stop">Stop</button>` : `<button class="btn sm accent" data-act="pd-start">Download Polymarket prices</button>`}<span class="cap">${run ? `${X.n0(s.done)} of ${X.n0(s.total)} windows (${pct}%)` : s?.state === "done" ? `<span class="up">Done.</span>` : s?.state === "stopped" ? "Stopped (what arrived is kept)." : s?.state === "failed" ? `<span class="down">${X.esc(s.error)}</span>` : "Resumes from the last window on disk."}</span></div>${run ? `<div class="progress" style="height:6px"><i style="width:${pct}%"></i></div>` : ""}`;
+  if (s && !run && (s.missing ?? 1e9) <= AUTO_MIN && s.have > 0) return `<span class="cap"><span class="up">Polymarket prices are up to date</span> (${X.n0(s.have)} markets${s.missing ? `, ${X.n0(s.missing)} too recent or empty to fetch` : ""}). A download starts by itself once more than ${AUTO_MIN} are missing.</span>`;
+  return `<div class="row" style="gap:8px;align-items:center">${run ? `<button class="btn sm" data-act="pd-stop">Stop</button>` : `<button class="btn sm accent" data-act="pd-start">Download Polymarket prices</button>`}<span class="cap">${run ? `${X.n0(s.done)} of ${X.n0(s.total)} windows (${pct}%)` : s?.state === "done" ? `<span class="up">Done.</span>` : s?.state === "stopped" ? "Stopped (what arrived is kept)." : s?.state === "failed" ? `<span class="down">${X.esc(s.error)}</span>` : `Resumes from the last window on disk${s?.missing != null ? `: ${X.n0(s.missing)} markets missing, started by itself above ${AUTO_MIN}` : ""}.`}</span></div>${run ? `<div class="progress" style="height:6px"><i style="width:${pct}%"></i></div>` : ""}`;
 }
 export async function pdAct(a, render, toast) {
   try {
-    if (a === "pd-start") { PD.s = await api("/api/data/polymarket", {}); render(); pdPoll(); return; }
-    if (a === "pd-stop") { await api("/api/data/polymarket/stop", {}); toast("Stopping: what arrived is kept."); }
+    if (a === "pd-start") { PD.stopped = false; PD.s = await api("/api/data/polymarket", {}); render(); pdPoll(); return; }
+    if (a === "pd-stop") { PD.stopped = true; await api("/api/data/polymarket/stop", {}); toast("Stopping: what arrived is kept."); }
   } catch (e) { toast(e.message, true); render(); }
 }
 export async function dlAct(a, render, toast) {
@@ -192,9 +204,10 @@ export async function liveAct(a, render, toast) {
       const o = m.outcomes.find((x) => x.name.toLowerCase() === side.toLowerCase()) ?? m.outcomes[side === "UP" ? 0 : 1];
       const ask = feed.pm.books[o.token]?.asks[0]?.price ?? o.price;
       if (!ask) { toast("No price for that side yet.", true); return; }
-      const stake = Math.min(Number(f("pmStake", 20)), st.maxStake || Infinity);
+      const raw = pmStake(), stake = Math.min(raw, st.maxStake || Infinity);
+      if (!(stake > 0)) { toast("The stake is 0: set an amount, or a percent of a balance that is not empty.", true); return; }
       body = { venue: v, token: o.token, stake, price: ask, tick: m.tick || 0.01 };
-      text = `Bet $${stake.toFixed(2)} on ${side} (now ${(ask * 100).toFixed(0)}¢). It buys at the best prices on offer, up to ${Math.min(99, Math.round(ask * 100) + 3)}¢ a share.${Number(f("pmStake", 20)) > st.maxStake ? ` (cut to the max stake $${st.maxStake})` : ""}`;
+      text = `Bet $${stake.toFixed(2)} on ${side} (now ${(ask * 100).toFixed(0)}¢). It buys at the best prices on offer, up to ${Math.min(99, Math.round(ask * 100) + 3)}¢ a share.${raw > st.maxStake ? ` (cut to the max stake $${st.maxStake})` : ""}`;
     }
     if (st.confirm) {
       const { value } = await X.ask({ title: a === "live-close" ? "Close the position (real)" : "Place a real order", text, buttons: [{ label: "Cancel", value: null }, { label: a === "live-close" ? "Close it" : "Place real order", value: "go", cls: "down" }] });
@@ -328,7 +341,20 @@ async function keyAct(a, render, toast) {
 // -- The armed strategy: its rule read on the live bar, and Auto-bet / Auto-trade (PAPER only) ----------------
 
 import { events } from "./feeds.js";
-import { placePM, placeHL, P, dayPnl } from "./paper.js";
+import { placePM, placeHL, P, dayPnl, equity, save } from "./paper.js";
+
+// The stake of a Polymarket bet, manual or automatic: a fixed amount, or a percent of the capital (paper: the paper
+// equity; real: the account's free cash). The backtest has its own "Stake % of equity" (pmStake).
+export function pmStake() {
+  const v = Number(f("pmLiveStake", 20)) || 0;
+  if (f("pmStakeMode", "$") !== "% of capital") return v;
+  const base = X.state.live ? LB.pm?.free : equity(X.feed, "Polymarket");
+  return base > 0 ? Math.floor(base * v) / 100 : 0;
+}
+export function stakeBox(style) {
+  const pct = f("pmStakeMode", "$") === "% of capital", amount = pmStake();
+  return `<input type="text" ${bind("pmLiveStake", pct ? 1.5 : 20)} style="${style}"><select data-bind="pmStakeMode"><option ${pct ? "" : "selected"}>$</option><option ${pct ? "selected" : ""}>% of capital</option></select>${pct ? `<span class="cap mono" title="the stake this percent gives now">= $${amount.toFixed(2)}</span>` : ""}`;
+}
 
 export const AU = { res: null, sig: "", at: 0, busy: false, prev: {}, fired: {}, warned: false };
 // Max stake and Daily loss limit from the Trading defaults, applied to every paper order.
@@ -348,8 +374,10 @@ function ruleBody(s) {
   if (d.up.ask == null || d.down.ask == null) return null;
   return { ...body, up_price: d.up.ask, down_price: d.down.ask, minute: Math.min(4, Math.max(1, minute)), seconds_left: secs, windowStart: d.startMs, _slug: d.slug, _early: minute < 1 };
 }
+export const autoStrategy = () => (X.state.autobet && X.state.venue !== "Both" ? armed()?.name ?? null : null);
+// Runs on every screen, not only on Live: a strategy left armed keeps betting while another page is open.
 export function autoTick() {
-  if (location.hash !== "#live" || X.state.venue === "Both") return;
+  if (X.state.venue === "Both") return;
   const s = armed(); if (!s) { AU.res = null; return; }
   if (AU.busy || Date.now() - AU.at < 5000) return;
   const body = ruleBody(s); if (!body) { AU.res = { err: "waiting for the live market" }; return; }
@@ -365,9 +393,9 @@ function fire(s, r, slug) {
   if (pm) {
     const key = `${slug}`; if (AU.fired[key]) return;
     const side = r.entry?.truth ? "UP" : r.short_entry?.truth ? "DOWN" : null; if (!side) return;
-    const g = paperGuard("Polymarket", Number(f.pmStake ?? 20)); if (g.error) { X.toast(g.error, true); AU.fired[key] = 1; return; }
+    const g = paperGuard("Polymarket", pmStake()); if (g.error) { X.toast(g.error, true); AU.fired[key] = 1; return; }
     const res = placePM(feed, side, g.stake); AU.fired[key] = 1;
-    if (res.ok) { tag(s.name); X.toast(`Auto-bet: ${side} $${g.stake} (${s.name}).`); } else X.logEvent("warn", "Polymarket", s.name, "REJECT", `Auto-bet ${side}: ${res.error}`);
+    if (res.ok) { res.pos.strat = s.name; save(); tag(s.name); X.toast(`Auto-bet: ${side} $${g.stake} (${s.name}).`); } else X.logEvent("warn", "Polymarket", s.name, "REJECT", `Auto-bet ${side}: ${res.error}`);
     return;
   }
   for (const [side, res] of [["Long", r.entry], ["Short", r.short_entry]]) {
