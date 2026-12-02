@@ -84,14 +84,17 @@ def rule_now(body: dict) -> dict:
     if tf not in ("1m", "3m", "5m", "15m", "30m", "1h"):
         raise E.ApiError("timeframe: 1m, 3m, 5m, 15m, 30m or 1h")
     try:
-        rows = ml_api._binance(tf)
+        rows = ml_api._binance(tf, 0.8 if body.get("forming") else 4.0)    # reading every second needs a fresh candle
     except Exception as exc:
         raise E.ApiError(f"no candles from Binance: {type(exc).__name__}") from exc
     bars = [{"timestamp": r["t"], "open": float(r["o"]), "high": float(r["h"]), "low": float(r["l"]), "close": float(r["c"]), "volume": float(r["v"])} for r in rows]
-    if pm and len(bars) > 1 and bars[-1]["timestamp"] + 60_000 > time.time() * 1000:
+    in_progress = bars[-1]["timestamp"] + 60_000 > time.time() * 1000 if bars else False
+    read = "forming" if (pm and body.get("forming") and in_progress) or (not pm and in_progress) else "closed"
+    if pm and len(bars) > 1 and in_progress and not body.get("forming"):
         # The backtest decides on a finished minute (`minute == 1` reads the first minute's closed candle). The
         # newest Binance row is the minute still open: a few seconds of volume and body, which makes any rule on
-        # `volume_ratio` or the candle's body false almost all the time. Read the last closed minute instead.
+        # `volume_ratio` or the candle's body false almost all the time. Unless the caller asks for the forming
+        # candle (`forming`, the page reading every second), read the last closed minute instead.
         bars = bars[:-1]
     if pm:
         for k in ("up_price", "down_price", "minute", "seconds_left"):
@@ -126,7 +129,7 @@ def rule_now(body: dict) -> dict:
         else:
             bars[-1]["model_p"] = float(got["p"])
     fields = PM_ENTRY_FIELDS if pm else ENTRY_FIELDS
-    out = {"note": note, "price": bars[-1]["close"]}
+    out = {"note": note, "price": bars[-1]["close"], "read": read, "barAt": bars[-1]["timestamp"], "barVolume": bars[-1]["volume"]}
     for key in ("entry", "short_entry"):
         text = str(body.get(key) or "").strip()
         if not text:

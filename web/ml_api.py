@@ -382,12 +382,12 @@ def delete_architecture(body: dict) -> dict:
 _BN: dict[str, tuple[float, list]] = {}
 
 
-def _binance(tf: str) -> list[dict]:
-    """The latest 500 Binance BTCUSDT candles of a timeframe (the training store's own source), kept 4 s."""
+def _binance(tf: str, ttl: float = 4.0) -> list[dict]:
+    """The latest 500 Binance BTCUSDT candles of a timeframe (the training store's own source), kept `ttl` seconds."""
     import httpx
 
     hit = _BN.get(tf)
-    if hit and time.time() - hit[0] < 4:
+    if hit and time.time() - hit[0] < ttl:
         return hit[1]
     r = httpx.get("https://api.binance.com/api/v3/klines", params={"symbol": "BTCUSDT", "interval": tf, "limit": 500}, timeout=8)
     r.raise_for_status()
