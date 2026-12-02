@@ -108,6 +108,24 @@ async function pdPoll() {
   try { E.status = await api("/api/status"); } catch { /* the figures refresh on the next boot */ }
   X.rerender();
 }
+// -- recording the live order book (book_api.py): the price history has no bid, ask or depth ------------
+const BK = { s: null, at: 0, busy: false };
+async function bkPoll() {
+  if (BK.busy) return; BK.busy = true;
+  try { BK.s = await api("/api/book/status"); } catch (e) { BK.s = { on: false, error: e.message }; }
+  BK.busy = false; BK.at = Date.now(); X.rerender();
+}
+export function bookPanel() {
+  if (!BK.s || Date.now() - BK.at > (BK.s.on ? 10000 : 60000)) bkPoll();
+  const s = BK.s, mb = (s?.bytesToday ?? 0) / 1e6;
+  const state = !s ? "" : s.error && !s.on ? `<span class="down">${X.esc(s.error)}</span>` : s.on ? `<span class="up">Recording</span> since ${new Date(s.since).toTimeString().slice(0, 5)} · ${X.n0(s.lines)} snapshots · ${mb.toFixed(1)} MB today${s.error ? ` · <span class="down">${X.esc(s.error)}</span>` : ""}` : "Off.";
+  return `<div class="row" style="gap:8px;align-items:center"><button class="btn sm ${s?.on ? "" : "accent"}" data-act="bk-${s?.on ? "stop" : "start"}">${s?.on ? "Stop recording" : "Record the order book"}</button><span class="cap">${state}</span></div><span class="cap" style="line-height:1.5">Keeps the best bid, ask and depth of the live markets every ${s?.interval ?? 2} s (about 10 MB a day), so strategies can later be replayed on real prices. Starts again by itself when the server restarts.</span>`;
+}
+export async function bkAct(a, render, toast) {
+  try { BK.s = await api(`/api/book/${a === "bk-start" ? "start" : "stop"}`, {}); BK.at = Date.now(); if (a === "bk-start") toast("Recording the order book."); else toast("Recording stopped."); render(); }
+  catch (e) { toast(e.message, true); }
+}
+
 const AUTO_MIN = 50;   // download by itself once more than this many markets are missing
 // Checked at boot and every ten minutes: a download starts on its own unless one runs or the person stopped it.
 export async function pdAuto() {

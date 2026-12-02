@@ -135,3 +135,72 @@ ROUTES = {
     ("POST", "/api/trade/candles"): trade_candles,
     ("POST", "/api/rule/now"): rule_now,
 }
+
+
+# -- robustness of a Polymarket strategy ---------------------------------------------------------------
+
+def robustness(body: dict) -> dict:
+    """The same strategy under harsher or kinder assumptions, to tell a real edge from an artifact of the data.
+
+    The price history is a few last-trade samples a window (about 47 s old at a decision), so a rule can profit
+    from that staleness alone. Rows: the strategy as set; only the bets decided on a price younger than 30 s (a
+    price that was still current); wider spreads; the fill at the decision minute (optimistic) and a minute later;
+    and a null benchmark where every price is the one Bitcoin's own move implies (an efficient market), which
+    should earn about zero: well above zero means the rule predicts Bitcoin itself.
+    """
+    from dataclasses import replace
+
+    body = {**body, "days": body.get("days", 120)}
+    bars, history, entry, exit_, params, down = E.run_polymarket_inputs(body)
+    by_start = {r.start_ms: r for r in history if r.prices}
+
+    def figures(label, trades, capital, final=None, dd=0.0) -> dict:
+        pnl = sum(t.pnl for t in trades)
+        # the average return of a bet: a compounding run stakes more late, which would weigh the later bets more
+        each = [t.pnl / t.stake for t in trades if t.stake > 0]
+        return {"label": label, "bets": len(trades), "winRate": (sum(t.won for t in trades) / len(trades)) if trades else 0.0,
+                "roi": sum(each) / len(each) if each else 0.0, "x": (final if final is not None else capital + pnl) / capital, "maxDD": dd}
+
+    def run(label, hist, **change):
+        p = replace(params, **change)
+        r = binary.run_binary(bars, hist, entry, exit_, p, down)
+        return figures(label, r.trades, p.capital, r.final_equity, r.max_drawdown), r
+
+    def age(trade, delay) -> float | None:
+        row = by_start.get(trade.start_ms)
+        k = trade.entry_minute - 1 - delay           # the row the decision was read on
+        if row is None or k < 0:
+            return None
+        seen = [o for o in row.offsets if o <= 60 * (k + 1)]
+        return 60 * (k + 1) - seen[-1] if seen else None
+
+    s = params.half_spread
+    base, base_run = run("As set", history)
+    fresh_trades = [t for t in base_run.trades if (a := age(t, params.fill_delay)) is not None and a <= 30]
+    fresh = figures("Only decisions on prices younger than 30 s", fresh_trades, params.capital)
+    rows = [base, fresh,
+            run("Spread +1 cent", history, half_spread=s + 0.01)[0],
+            run("Spread +2 cents", history, half_spread=s + 0.02)[0],
+            run("Spread +4 cents", history, half_spread=s + 0.04)[0],
+            run("Fill at the decision minute (optimistic)", history, fill_delay=0)[0],
+            run("Fill a minute later than set", history, fill_delay=min(3, params.fill_delay + 1))[0],
+            run("Null benchmark: efficient prices (about zero expected)", [])[0]]
+    wide, null = rows[3], rows[7]
+    if base["bets"] < 30:
+        verdict = "Too few bets to judge."
+    elif base["roi"] <= 0:
+        verdict = "It does not profit as set: nothing to test."
+    elif fresh["bets"] < 30:
+        verdict = "Too few bets on current prices to tell whether the profit is real."
+    elif fresh["roi"] <= 0:
+        verdict = "The profit comes from stale prices: on prices still current it earns nothing. Treat it as an artifact until live prices say otherwise."
+    elif wide["roi"] <= 0:
+        verdict = "It earns on current prices but not with a 2 cent wider spread: a thin edge that real costs may take."
+    else:
+        verdict = "It earns on current prices and survives a 2 cent wider spread."
+    if null["bets"] >= 30 and null["roi"] > 0.02:
+        verdict += " It also profits on efficient prices, so it predicts Bitcoin itself."
+    return {"rows": rows, "verdict": verdict, "days": body["days"]}
+
+
+ROUTES[("POST", "/api/robustness")] = robustness

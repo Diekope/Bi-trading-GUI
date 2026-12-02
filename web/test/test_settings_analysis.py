@@ -113,6 +113,18 @@ class Analysis(unittest.TestCase):
         deep = binary.always_side(bars, [], "up", binary.BinaryParams(capital=1000, stake_pct=5, fill_delay=9), minute=4)
         self.assertEqual(deep.trades, [])             # no minute left to fill in
 
+    def test_robustness_runs_every_case_and_gives_a_verdict(self):
+        out = analysis_api.robustness({"entry": "minute == 2", "days": 4, "stake_pct": 1})
+        labels = [r["label"] for r in out["rows"]]
+        self.assertEqual(len(labels), 8)
+        self.assertEqual(labels[0], "As set")
+        self.assertTrue(labels[1].startswith("Only decisions on prices younger"))
+        self.assertTrue(labels[-1].startswith("Null benchmark"))
+        self.assertIsInstance(out["verdict"], str)
+        for r in out["rows"]:
+            self.assertGreaterEqual(r["bets"], 0)
+        self.assertIn(("POST", "/api/robustness"), engine_api.ROUTES)
+
 
 if __name__ == "__main__":
     unittest.main()

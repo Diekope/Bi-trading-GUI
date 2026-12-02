@@ -1,6 +1,6 @@
 import { views, state, attrName, logSelected, undoRule, openTrade, draw, normalize, latency, balances, paintAll, engAct, setSField, setRerender, setToast, setAutoRun, pan } from "./views.js";
 import { mlAct, mbInput, openArch, pickLiveModel } from "./mlview.js";
-import { runAct, dlAct, pdAct, pdAuto, pmStake, settingsAct, liveAct, liveTick, liveDay, autoTick, autoStrategy, paperGuard } from "./datactl.js";
+import { runAct, dlAct, pdAct, pdAuto, bkAct, pmStake, settingsAct, liveAct, liveTick, liveDay, autoTick, autoStrategy, paperGuard } from "./datactl.js";
 import { boot, heartbeat, E } from "./engine.js";
 import { formulaClick, formulaInput, rulesClick, rulesInput, installDnD } from "./builder.js";
 import { mergeLog, feed, events, onChange, startHL, startPM, startBinance, logEvent, restoreLog, clearLog, detectProxy, endpoints, health } from "./feeds.js";
@@ -152,6 +152,7 @@ function act(a) {
   if (a === "set-trading" || a.startsWith("set-") || a.startsWith("key-") || a.startsWith("acct-")) { settingsAct(a, render, toast); return; }
   if (a.startsWith("cancel-")) { if (cancelLimit(Number(a.slice(7)))) { toast("Limit order cancelled."); render(); } return; }
   if (a.startsWith("pd-")) { pdAct(a, render, toast); return; }
+  if (a === "bk-start" || a === "bk-stop") { bkAct(a, render, toast); return; }
   if (a.startsWith("trade-")) { openTrade(Number(a.slice(6))); return; }
   if (a === "f-undo") { if (undoRule()) render(); return; }
   if (a === "log-copy") { const r = logSelected(); if (r) { const text = `${r.time}  ${r.level}  ${r.source}  ${r.origin}  ${r.event}${r.latency != null ? "  " + r.latency + " ms" : ""}  ${r.message}`; (navigator.clipboard?.writeText(text) ?? Promise.reject()).then(() => toast("Copied."), () => toast("The browser refused the clipboard.", true)); } return; }
