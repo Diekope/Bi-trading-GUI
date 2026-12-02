@@ -88,6 +88,11 @@ def rule_now(body: dict) -> dict:
     except Exception as exc:
         raise E.ApiError(f"no candles from Binance: {type(exc).__name__}") from exc
     bars = [{"timestamp": r["t"], "open": float(r["o"]), "high": float(r["h"]), "low": float(r["l"]), "close": float(r["c"]), "volume": float(r["v"])} for r in rows]
+    if pm and len(bars) > 1 and bars[-1]["timestamp"] + 60_000 > time.time() * 1000:
+        # The backtest decides on a finished minute (`minute == 1` reads the first minute's closed candle). The
+        # newest Binance row is the minute still open: a few seconds of volume and body, which makes any rule on
+        # `volume_ratio` or the candle's body false almost all the time. Read the last closed minute instead.
+        bars = bars[:-1]
     if pm:
         for k in ("up_price", "down_price", "minute", "seconds_left"):
             v = body.get(k)

@@ -125,6 +125,24 @@ class Analysis(unittest.TestCase):
             self.assertGreaterEqual(r["bets"], 0)
         self.assertIn(("POST", "/api/robustness"), engine_api.ROUTES)
 
+    def test_a_polymarket_rule_reads_the_last_closed_minute_not_the_one_still_open(self):
+        import ml_api
+
+        now = int(time.time() * 1000)
+        open_min = now - now % 60_000
+        rows = [{"t": open_min - (5 - i) * 60_000, "o": 100.0 + i, "h": 101.0 + i, "l": 99.0 + i, "c": 100.5 + i, "v": 10.0} for i in range(5)]
+        rows.append({"t": open_min, "o": 105.0, "h": 105.1, "l": 105.0, "c": 105.05, "v": 0.2})     # a few seconds of the minute in progress
+        real = ml_api._binance
+        ml_api._binance = lambda tf: rows
+        try:
+            body = {"venue": "Polymarket", "entry": "volume >= 5", "up_price": 0.5, "down_price": 0.5, "minute": 1, "seconds_left": 200,
+                    "windowStart": open_min - 60_000}
+            out = analysis_api.rule_now(body)
+            self.assertTrue(out["entry"]["truth"])               # the closed minute has volume 10, the open one 0.2
+            self.assertAlmostEqual(out["price"], rows[-2]["c"])
+        finally:
+            ml_api._binance = real
+
 
 if __name__ == "__main__":
     unittest.main()
