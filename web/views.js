@@ -362,8 +362,6 @@ const runNote = () => { const R = E.res[V()], busy = E.busy === V();
   return E.offline ? `<span class="down">engine offline: start web/serve.py with uv run</span>` : busy ? "running in the engine…" : E.err ? `<span class="down">${esc(E.err)}</span>` : R ? `${esc(R.strategy)} · ${R.from} → ${R.to} UTC · ${R.ms} ms` : "press Run: the engine walks the data on disk"; };
 const empty = (t) => `<div class="cap" style="margin:auto;text-align:center;padding:20px">${t}</div>`;
 const stratPick = () => `<select data-pick="strat" style="font-family:var(--ui)">${strategies.map((x, i) => (x.venue !== V() ? "" : `<option value="${i}" ${i === state.strat ? "selected" : ""}>${esc(x.name)}${x.saved ? "" : " (demo)"}</option>`)).join("")}</select>`;
-const rulesNote = () => { const x = strat(), L = isPM() ? [["bet UP when", x.entry], ["bet DOWN when", x.short_entry], ["cash out when", x.exit]] : [["enter when", x.entry], ["short when", x.short_entry], ["exit when", x.exit || "pnl >= tp or pnl <= -sl (default)"]];
-  return L.filter(([, t]) => t && t.trim()).map(([k, t]) => `${k}: <span class="mono">${esc(t.replace(/\n/g, "; "))}</span>`).join("<br>") || "no rule yet: write one in the Builder"; };
 
 // -- Backtest: the live walk. The page starts a run in the engine and steps it, as the desktop's
 // playback tile does; candles (Hyperliquid) or the equity curve (Polymarket) appear as it walks.
@@ -399,18 +397,18 @@ const historyCard = () => { const S = E.status, pm = isPM();
   const disk = !S ? (E.offline ? "engine offline: nothing read from disk" : "reading the data folder…") : pm ? `Polymarket prices: ${n0(S.polymarket.markets)} markets on disk (${n0(S.polymarket.missing)} not on Polymarket)${S.polymarket.newest ? `, newest ${S.polymarket.newest} UTC` : ""}.<br>Binance 1m candles ${cy ? cy.year + ": " + n0(cy.rows) + " rows" : ": none this year"}.` : yrs.length ? `Binance 1m candles ${yrs[0].year} → ${yrs[yrs.length - 1].year}: ${n0(rows)} rows.` : "No candles on disk.";
   return `<section class="card"><b class="sec">History</b><span class="cap">${disk}</span>${pm ? selB("Span", "btSpanPM", "All history", ["All history", "Last 90 days", "Last 30 days", "Last 7 days"]) : `<div class="grid g2" style="gap:8px">${selB("From (start of)", "btFrom", hlYears().at(-1), hlYears())}${selB("To (end of)", "btTo", hlYears().at(-1), hlYears())}</div>`}
   ${pm ? "" : `<div class="grid" style="grid-template-columns:repeat(6,1fr);gap:6px">${["1m", "3m", "5m", "15m", "30m", "1h"].map((t) => `<button class="pill ${state.btTf === t ? "on" : ""}" style="padding:6px 0" data-set="btTf=${t}">${t}</button>`).join("")}</div>`}
-  <span class="cap">${S ? `Data folder: <span class="mono">${esc(S.dataDir)}</span>.` : ""}</span>${pm ? pmDownloadPanel() : downloadPanel()}</section>`; };
+  ${pm ? pmDownloadPanel() : downloadPanel()}</section>`; };
 const valueCard = () => (isPM()
   ? `<section class="card"><b class="sec">Bet value</b><div class="grid g2" style="gap:8px">${fieldB("Start capital $", "pmCap", 1000)}${fieldB("Stake % of equity", "pmStake", 5)}${fieldB("First decision minute", "pmMin", 1)}${fieldB("Half spread (cents)", "pmSpread", 1)}${fieldB("Fee %", "pmFee", 0)}${fieldB("TP % (share price)", "pmTp", 0)}${fieldB("SL % (share price)", "pmSl", 0)}${fieldB("Max stake per bet $ (0 = none)", "pmMaxStake", 500)}${selB("Fill price", "pmFill", "Next minute", ["Next minute", "Decision minute"])}</div><span class="cap">A share pays $1 if its side won, $0 if not. The stake follows the equity but never passes Max stake, as a real market could not fill more. The price history holds sparse last-trade samples, not an ask: Next minute fills at the following minute's sample, because filling at the decision minute's sample buys before the price has moved with the candle and flatters momentum rules badly. The bet UP rule bets UP and the bet DOWN rule bets DOWN; a minute at which both are true bets neither. No order-book history exists: the spread is an assumption.</span></section>`
   : `<section class="card"><b class="sec">Backtest value</b><div class="grid g2" style="gap:8px">${fieldB("Initial capital $", "hlCap", 10000)}${selB("Side", "hlSideB", "Long", ["Long", "Short"])}${selB("Sizing", "hlSizing", "Balance %", ["Balance %", "Fixed $"])}${fieldB((state.form.hlSizing ?? "Balance %") === "Fixed $" ? "Position $" : "Position %", "hlPos", 10)}${fieldB("Max cash $", "hlMaxCash", 2000)}${fieldB("Fee % per side", "hlFee", 0.06)}${fieldB("TP %", "hlTpB", 2)}${fieldB("SL %", "hlSlB", 1)}${fieldB("Slippage %", "hlSlip", bdef("slippage", 0.01))}${fieldB("Hold max (candles, 0 = none)", "hlHold", bdef("hold", 7))}${fieldB("Warm-up (bars, 0 = off)", "hlWarm", bdef("warmup", 100))}${fieldB("Reverse % to close", "hlRev", bdef("dyn_tp_reverse", 0.5))}<label class="f"><span>&nbsp;</span>${ck("Dynamic TP (trailing)", state.hlDyn ?? bdef("dynamic_tp", false), "hlDyn")}</label></div><span class="cap">BTC, one position at a time, walked bar by bar like the desktop app. Max cash is the most the run trades with. The exit rule reads pnl, tp and sl.</span></section>`);
 // The runs of this session on this venue; click one to show it again.
 const runsCard = () => { const list = (E.runs || []).map((x, i) => ({ ...x, i })).filter((x) => x.venue === V());
   return `<section class="card" style="min-height:0;gap:6px"><div class="row between"><b class="sec">Runs</b><span class="cap">this session, newest first</span></div><div class="scroll grow" style="min-height:0">${list.length ? `<table><tr><th>Time</th><th>Strategy</th><th>Span</th><th style="text-align:right">Return</th></tr>${list.map((x) => { const p = x.pct; return `<tr class="click ${W() === x.P ? "sel" : ""}" data-act="run-show-${x.i}"><td>${x.at}</td><td>${esc(x.P.strategy)}</td><td class="muted">${esc(x.label)}</td><td class="${cls(p)}" style="text-align:right">${pctS(p)}</td></tr>`; }).join("")}</table>` : `<div class="cap">Each run you start here is listed, so you can compare and reopen them.</div>`}</div></section>`; };
-const stratCard = () => `<section class="card"><b class="sec">Strategy</b><div class="row">${stratPick()}<a class="btn" href="#builder" style="white-space:nowrap">Edit in builder</a></div><span class="cap" style="line-height:1.5">${rulesNote()}</span></section>`;
+const stratCard = () => `<section class="card"><b class="sec">Strategy</b><div class="row">${stratPick()}<a class="btn" href="#builder" style="white-space:nowrap">Edit in builder</a></div></section>`;
 
 export const views = {
   portfolio: {
-    hub: 1, html: portfolio, grid: "1fr 1fr", get rows() { return state.live ? "auto auto 1fr" : "auto auto auto auto 1fr"; },
+    hub: 1, html: portfolio, grid: "1fr 1fr", scroll: true, rows: "none",
   },
 
   home: {
@@ -450,7 +448,7 @@ export const views = {
 
   backtest: {
     html: () => `${isPM() ? pmResultCard() : hlTopCard()}
-      <div class="dense" style="grid-row:1/3;grid-column:2;display:grid;gap:8px;grid-template-rows:auto auto auto auto minmax(0,1fr);min-height:0;overflow:auto;align-content:start">${historyCard()}${stratCard()}${valueCard()}${runsStoreCard()}${runsCard()}</div>
+      <div class="dense" style="grid-row:1/3;grid-column:2;display:flex;flex-direction:column;gap:8px;min-height:0;overflow:auto">${historyCard()}${stratCard()}${valueCard()}${runsStoreCard()}${runsCard()}</div>
       ${isPM() ? pmBetsCard() : hlResultsCard()}`,
     grid: "minmax(0,1fr) 340px", rows: "1.85fr 1fr",
   },

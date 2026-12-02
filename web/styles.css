@@ -192,3 +192,9 @@ table.nowrap td, table.nowrap th { white-space: nowrap; }
 @media (prefers-reduced-motion: reduce) { .autobadge i { animation: none; } }
 .savechip { font: 10px var(--mono); padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); white-space: nowrap; }
 .savechip.ok { color: var(--muted); } .savechip.bad { color: var(--down); border-color: var(--down); font-weight: 700; letter-spacing: .06em; }
+
+/* the right column of Backtest scrolls as a whole: its cards keep their size */
+.dense > .card { flex: none; }
+/* Portfolio scrolls: its charts get a height of their own */
+/* flex: none: the base canvas rule (flex: 1 1 0) gives a zero height in a card whose own height is automatic */
+#pf, #lf { display: block; width: 100%; height: 190px; flex: none; } #tr { display: block; width: 100%; height: 150px; flex: none; }

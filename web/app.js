@@ -127,6 +127,7 @@ function render() {
   chrome(key);
   const full = key !== lastKey; lastKey = key;
   const main = $("#main");
+  main.style.overflow = v.scroll ? "auto" : ""; main.style.alignContent = v.scroll ? "start" : ""; main.style.gridAutoRows = v.scroll ? "auto" : "";
   main.style.gridTemplateColumns = v.grid; main.style.gridTemplateRows = v.rowsPx || v.rows;
   morph(main, v.html(), full);
   const f = $("#footer"); const foot = v.foot ? v.foot() : ""; f.style.display = foot ? "flex" : "none"; morph(f, foot, full);
