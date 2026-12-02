@@ -94,5 +94,9 @@ large `fair - up_price` can partly measure how old the samples are. The check on
 younger than 30 s did not make the profit vanish (it stayed positive), but the only real answer is live
 prices: paper trading, or the recorded order book.
 
+`price_age` is the seconds since the last trade the Up price comes from. Live it is always 0; in the
+history it is often tens of seconds, so `price_age <= 30` keeps a backtest to decisions made on a price that
+was still current.
+
 `formula.py` has no Qt and no candle data, so the same parser can drive the
 walk when the two are joined.

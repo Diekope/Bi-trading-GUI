@@ -266,6 +266,36 @@ def model_summary(name: str) -> dict | None:
     }
 
 
+def rename_model(old: str, new: str) -> str:
+    """Give a saved model another name: its files move, nothing about it changes.
+
+    The hold-out answer lives in the model's own file, so it goes with it and cannot be asked again by
+    renaming. Refuses a name that is taken (another model, or the same name written differently).
+    """
+    old, new = old.strip(), new.strip()
+    if not new:
+        raise ValueError("a model needs a name")
+    src, dst = _paths(old), _paths(new)
+    if not src[0].exists():
+        raise ValueError(f"no model named {old!r}")
+    if old == new:
+        return new
+    if dst[0].exists():
+        raise ValueError(f"a model named {new!r} already exists")
+    body = json.loads(src[0].read_text())
+    body["name"] = new
+    dst[0].parent.mkdir(parents=True, exist_ok=True)
+    for a, b in zip(src[1:], dst[1:], strict=True):
+        if a.exists():
+            a.replace(b)
+    dst[0].write_text(json.dumps(body, indent=2) + "\n")
+    src[0].unlink()
+    _CACHE.pop(old, None)
+    for key in [k for k in _SCORES if k[0] == old]:
+        del _SCORES[key]
+    return new
+
+
 def remove_model(name: str) -> None:
     for path in _paths(name):
         path.unlink(missing_ok=True)

@@ -110,6 +110,8 @@ def rule_now(body: dict) -> dict:
         else:
             for bar in bars:
                 bar["fair"] = bar["move"] = float("nan")
+        for bar in bars:
+            bar["price_age"] = 0.0        # the live price is current
     model = str(body.get("model") or "").strip()
     note = ""
     if model:

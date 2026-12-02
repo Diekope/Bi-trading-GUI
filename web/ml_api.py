@@ -7,6 +7,7 @@
     POST /api/ml/rule            {id, up, down, ...} the rule's test-set figures with new thresholds
     POST /api/ml/save            {id, name} keep a trained model (weights and figures) in the models folder
     POST /api/ml/models/delete   {name}
+    POST /api/ml/models/rename   {name, to} rename a saved model; strategies that read it follow
     POST /api/ml/holdout         {name, years} score the locked hold-out, once
     POST /api/ml/check           {layers, training, features, classes} the Model builder's validator and code view
     POST /api/ml/architecture    {name, layers, training} save a custom architecture
@@ -294,6 +295,26 @@ def delete_model(body: dict) -> dict:
     return {"deleted": name}
 
 
+def rename_model(body: dict) -> dict:
+    """Rename a saved model; the saved strategies that read it follow the new name."""
+    from bi_trading.ml import store
+    from bi_trading.state import strategies
+
+    old, new = str(body.get("name") or "").strip(), str(body.get("to") or "").strip()
+    try:
+        new = store.rename_model(old, new)
+    except (ValueError, OSError) as exc:
+        raise _api_error(str(exc)) from exc
+    from dataclasses import replace
+
+    moved = 0
+    for s in strategies.load():
+        if s.model == old and old != new:
+            strategies.save(replace(s, model=new))
+            moved += 1
+    return {"renamed": new, "strategies": moved}
+
+
 def holdout(body: dict) -> dict:
     from bi_trading.ml.holdout import score_holdout
     from bi_trading.ml.store import load_model
@@ -428,6 +449,7 @@ ROUTES = {
     ("POST", "/api/ml/save"): save,
     ("POST", "/api/ml/model"): model_detail,
     ("POST", "/api/ml/models/delete"): delete_model,
+    ("POST", "/api/ml/models/rename"): rename_model,
     ("POST", "/api/ml/holdout"): holdout,
     ("POST", "/api/ml/check"): check,
     ("POST", "/api/ml/architecture"): save_architecture,

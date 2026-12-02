@@ -148,6 +148,7 @@ def build_frame(candles: dict[str, np.ndarray], history: Sequence) -> Frame:
     by_start = {row.start_ms: row for row in history if row.prices and row.outcome != -2}
     up = np.full(n, np.nan)
     real = np.zeros(n, dtype=bool)
+    age = np.full(n, float(WINDOW_MS // 1000))     # seconds since the last sample (a whole window where there is none)
     # Real price at each decision time: the last sample at or before it.
     first_rows = np.flatnonzero(step == 0)
     for a in first_rows:
@@ -160,6 +161,7 @@ def build_frame(candles: dict[str, np.ndarray], history: Sequence) -> Frame:
             seen = np.flatnonzero(offsets <= 60 * (k + 1))
             if len(seen):
                 up[int(a) + k] = prices[int(seen[-1])]
+                age[int(a) + k] = 60 * (k + 1) - offsets[int(seen[-1])]
                 real[int(a) + k] = True
 
     # Fair price for the rest.
@@ -178,6 +180,7 @@ def build_frame(candles: dict[str, np.ndarray], history: Sequence) -> Frame:
     # the price Bitcoin's own move implies, at every minute (not only where the real price is missing)
     columns["fair"] = binary_price.fair_up(window_open, cols["close"], sigma, seconds_left) if n else np.array([])
     columns["move"] = (cols["close"] / window_open - 1.0) * 100.0 if n else np.array([])
+    columns["price_age"] = age
     columns["down_price"] = 1.0 - up
     columns["seconds_left"] = np.where(step == STEPS - 1, 0.0, seconds_left)
     columns["minute"] = (step + 1).astype(float)
@@ -306,7 +309,7 @@ def _exit_context(bid, entry_price, params, bars, cols, j) -> dict:
         "pnl": ratio * 100.0, "bars": float(bars),
     }
     for name in ("open", "high", "low", "close", "volume",
-                 "up_price", "down_price", "seconds_left", "minute", "fair", "move"):
+                 "up_price", "down_price", "seconds_left", "minute", "fair", "move", "price_age"):
         context[name] = float(cols[name][j])
     return context
 
