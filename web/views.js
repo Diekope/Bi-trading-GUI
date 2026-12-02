@@ -9,7 +9,7 @@ import { formulaView, rulesView } from "./builder.js";
 import { ask } from "./dialog.js";
 import { P, equity, startEquity, dayPnl, markOf, pnlOf, FEE } from "./paper.js";
 import { initMl, loadMl, mlHtml, modelHtml, modelFoot, mlSeries, liveModelCard, savedModels, M as ML } from "./mlview.js";
-import { initData, stakeBox, runsStoreCard, downloadPanel, pmDownloadPanel, tradingCard, ruleChip, backtestCard, generalCard, S2, settingsFoot, keyRows, LB, liveTotals, liveDay, liveStart, liveSeries } from "./datactl.js";
+import { initData, stakeBox, bookPanel, runsStoreCard, downloadPanel, pmDownloadPanel, tradingCard, ruleChip, backtestCard, generalCard, S2, settingsFoot, keyRows, LB, liveTotals, liveDay, liveStart, liveSeries } from "./datactl.js";
 import { logEvent } from "./feeds.js";
 
 export const state = { tf: "1m", btTf: "1m", vol: true, bb: false, strat: 3, ruleSide: "entry", mode: "Formula", res: "Overview", btTab: "Overview", logSel: -1, logSrc: "All", model: "Gradient boosting", autobet: false, mlSel: 0, view: "Visual", sec: "x", venue: "Both", focus: "Hyperliquid", live: 0, side: "Long", pfTab: "All", coin: "HYPE", form: {}, pmSel: "UP", btcSpan: "1m" };
@@ -400,7 +400,16 @@ const historyCard = () => { const S = E.status, pm = isPM();
   const disk = !S ? (E.offline ? "engine offline: nothing read from disk" : "reading the data folder…") : pm ? `Polymarket prices: ${n0(S.polymarket.markets)} markets on disk (${n0(S.polymarket.missing)} not on Polymarket)${S.polymarket.newest ? `, newest ${S.polymarket.newest} UTC` : ""}.<br>Binance 1m candles ${cy ? cy.year + ": " + n0(cy.rows) + " rows" : ": none this year"}.` : yrs.length ? `Binance 1m candles ${yrs[0].year} → ${yrs[yrs.length - 1].year}: ${n0(rows)} rows.` : "No candles on disk.";
   return `<section class="card"><b class="sec">History</b><span class="cap">${disk}</span>${pm ? selB("Span", "btSpanPM", "All history", ["All history", "Last 90 days", "Last 30 days", "Last 7 days"]) : `<div class="grid g2" style="gap:8px">${selB("From (start of)", "btFrom", hlYears().at(-1), hlYears())}${selB("To (end of)", "btTo", hlYears().at(-1), hlYears())}</div>`}
   ${pm ? "" : `<div class="grid" style="grid-template-columns:repeat(6,1fr);gap:6px">${["1m", "3m", "5m", "15m", "30m", "1h"].map((t) => `<button class="pill ${state.btTf === t ? "on" : ""}" style="padding:6px 0" data-set="btTf=${t}">${t}</button>`).join("")}</div>`}
-  ${pm ? pmDownloadPanel() : downloadPanel()}</section>`; };
+  ${pm ? pmDownloadPanel() + bookPanel() : downloadPanel()}</section>`; };
+const robCard = () => {
+  if (!isPM()) return "";
+  const R = E.rob?.strategy === strat().name ? E.rob : null;
+  const body = !R ? `<span class="cap" style="line-height:1.5">Re-runs the strategy as set (stakes, spread, fill, span) on current prices only, with wider spreads and a later fill, and against an efficient market, to tell a real edge from a quirk of the price history.</span>`
+    : R.busy ? `<span class="cap">checking: several runs, about half a minute…</span>`
+    : R.err ? `<span class="down cap">${esc(R.err)}</span>`
+    : `<table class="nowrap"><tr><th>Case</th><th>Bets</th><th>Win</th><th>Per bet</th></tr>${R.rows.map((x) => `<tr><td>${esc(x.label)}</td><td>${n0(x.bets)}</td><td>${x.bets ? (x.winRate * 100).toFixed(0) + "%" : "—"}</td><td class="${cls(x.roi)}">${x.bets ? pctS(x.roi * 100, 1) : "—"}</td></tr>`).join("")}</table><span style="font-size:12px;line-height:1.5">${esc(R.verdict)}</span>`;
+  return `<section class="card" style="gap:6px"><div class="row between"><b class="sec">Robustness</b><button class="btn sm accent" data-act="eng-robust" ${R?.busy ? "disabled" : ""}>Check</button></div>${body}</section>`;
+};
 const valueCard = () => (isPM()
   ? `<section class="card"><b class="sec">Bet value</b><div class="grid g2" style="gap:8px">${fieldB("Start capital $", "pmCap", 1000)}${fieldB("Stake % of equity", "pmStake", 5)}${fieldB("First decision minute", "pmMin", 1)}${fieldB("Half spread (cents)", "pmSpread", 1)}${fieldB("Fee %", "pmFee", 0)}${fieldB("TP % (share price)", "pmTp", 0)}${fieldB("SL % (share price)", "pmSl", 0)}${fieldB("Max stake per bet $ (0 = none)", "pmMaxStake", 500)}${selB("Fill price", "pmFill", "Next minute", ["Next minute", "Decision minute"])}</div><span class="cap">A share pays $1 if its side won, $0 if not. The stake follows the equity but never passes Max stake, as a real market could not fill more. The price history holds sparse last-trade samples, not an ask: Next minute fills at the following minute's sample, because filling at the decision minute's sample buys before the price has moved with the candle and flatters momentum rules badly. The bet UP rule bets UP and the bet DOWN rule bets DOWN; a minute at which both are true bets neither. No order-book history exists: the spread is an assumption.</span></section>`
   : `<section class="card"><b class="sec">Backtest value</b><div class="grid g2" style="gap:8px">${fieldB("Initial capital $", "hlCap", 10000)}${selB("Side", "hlSideB", "Long", ["Long", "Short"])}${selB("Sizing", "hlSizing", "Balance %", ["Balance %", "Fixed $"])}${fieldB((state.form.hlSizing ?? "Balance %") === "Fixed $" ? "Position $" : "Position %", "hlPos", 10)}${fieldB("Max cash $", "hlMaxCash", 2000)}${fieldB("Fee % per side", "hlFee", 0.06)}${fieldB("TP %", "hlTpB", 2)}${fieldB("SL %", "hlSlB", 1)}${fieldB("Slippage %", "hlSlip", bdef("slippage", 0.01))}${fieldB("Hold max (candles, 0 = none)", "hlHold", bdef("hold", 7))}${fieldB("Warm-up (bars, 0 = off)", "hlWarm", bdef("warmup", 100))}${fieldB("Reverse % to close", "hlRev", bdef("dyn_tp_reverse", 0.5))}<label class="f"><span>&nbsp;</span>${ck("Dynamic TP (trailing)", state.hlDyn ?? bdef("dynamic_tp", false), "hlDyn")}</label></div><span class="cap">BTC, one position at a time, walked bar by bar like the desktop app. Max cash is the most the run trades with. The exit rule reads pnl, tp and sl.</span></section>`);
@@ -451,7 +460,7 @@ export const views = {
 
   backtest: {
     html: () => `${isPM() ? pmResultCard() : hlTopCard()}
-      <div class="dense" style="grid-row:1/3;grid-column:2;display:flex;flex-direction:column;gap:8px;min-height:0;overflow:auto">${historyCard()}${stratCard()}${valueCard()}${runsStoreCard()}${runsCard()}</div>
+      <div class="dense" style="grid-row:1/3;grid-column:2;display:flex;flex-direction:column;gap:8px;min-height:0;overflow:auto">${historyCard()}${stratCard()}${valueCard()}${robCard()}${runsStoreCard()}${runsCard()}</div>
       ${isPM() ? pmBetsCard() : hlResultsCard()}`,
     grid: "minmax(0,1fr) 340px", rows: "1.85fr 1fr",
   },
@@ -611,6 +620,16 @@ const freshName = (base) => { let n = 1, name = base; while (strategies.some((x)
 export async function engAct(a, render, toast) {
   const s = strat(), venue = V(), pm = isPM(), f = state.form, n = (k, d) => (f[k] === undefined || f[k] === "" ? d : Number(f[k]));
   const rules = { entry: s.entry ?? "", short_entry: s.short_entry ?? "", exit: s.exit ?? "" };
+  if (a === "eng-robust") {
+    if (!pm || E.rob?.busy) return;
+    const days = SPANS[f.btSpanPM ?? "All history"] ?? 0;
+    E.rob = { strategy: s.name, busy: true }; render();
+    try {
+      const r = await api("/api/robustness", { ...rules, days, capital: n("pmCap", 1000), stake_pct: n("pmStake", 5), first_minute: n("pmMin", 1), half_spread_cents: n("pmSpread", 1), fee_pct: n("pmFee", 0), tp: n("pmTp", 0), sl: n("pmSl", 0), max_stake: n("pmMaxStake", 500), fill_delay: f.pmFill === "Decision minute" ? 0 : 1 });
+      E.rob = { strategy: s.name, ...r };
+    } catch (e) { E.rob = { strategy: s.name, err: e.message }; toast(e.message, true); }
+    render(); return;
+  }
   if (a === "eng-run") {
     if (E.busy) { E.again = true; return; }   // a run is going: run once more after it, on the newest rule
     // Backtest: the page's span (Polymarket) or years (Hyperliquid). Builder preview: always the last 90 days.

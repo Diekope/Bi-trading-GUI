@@ -89,9 +89,10 @@ Hyperliquid builder and the candle report reject them (`unknown name 'up_price'`
 `fair` is the Up share's price implied by Bitcoin's own move since the window opened and its recent
 volatility (the model of `binary_price`), and `move` that move in percent, so `fair - up_price` is how
 far the market lags the move. Caution when backtesting it: the price history is a few last-trade
-samples a window, about 47 s old at a decision on average, so a large `fair - up_price` mostly measures
-that staleness (on samples younger than 10 s the gap's profit disappears). Trust it only with live
-prices, in paper trading.
+samples a window, about 47 s old at a decision on average, and the fill is read on the next sample, so a
+large `fair - up_price` can partly measure how old the samples are. The check on decisions made on prices
+younger than 30 s did not make the profit vanish (it stayed positive), but the only real answer is live
+prices: paper trading, or the recorded order book.
 
 `formula.py` has no Qt and no candle data, so the same parser can drive the
 walk when the two are joined.

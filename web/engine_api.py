@@ -649,7 +649,7 @@ ROUTES = {
 
 
 # The ML builder, saved runs, the candle download and live orders live in their own modules.
-for _name in ("ml_api", "data_api", "live_api", "settings_api", "analysis_api", "persist_api"):
+for _name in ("ml_api", "data_api", "live_api", "settings_api", "analysis_api", "persist_api", "book_api"):
     try:
         ROUTES.update(__import__(_name).ROUTES)
     except Exception as _exc:  # the engine still serves; the missing routes answer 404 and the page says so
