@@ -167,3 +167,14 @@ def test_fair_and_move_are_the_price_bitcoin_implies_and_its_move_since_the_open
     rule = _rule("minute == 3 and fair - up_price >= 0.1 and move > 0")
     hits = binary.run_binary(_candles(2, closes), [_row(0, 1), _row(1, 0)], rule, None, P)
     assert len(hits.trades) <= 1 and all(t.side == "up" for t in hits.trades)
+
+
+def test_price_age_is_the_seconds_since_the_sample_the_price_comes_from() -> None:
+    row = WindowRow(W, 1, 1.0, (20, 130), (0.5, 0.6))
+    frame = binary.build_frame(_candles(1, [100.0] * 5), [row])
+    # minute 1 (60 s) reads the sample at 20 s; minutes 2-5 (120 s and later) read the one at 20 s until 130 s
+    assert list(frame.columns["price_age"]) == [40.0, 100.0, 50.0, 110.0, 170.0]
+    # a window with no sample at all is as old as the window
+    assert set(binary.build_frame(_candles(1, [100.0] * 5), []).columns["price_age"]) == {300.0}
+    rule = _rule("minute == 2 and price_age <= 60")
+    assert not binary.run_binary(_candles(1, [100.0] * 5), [row], rule, None, P).trades

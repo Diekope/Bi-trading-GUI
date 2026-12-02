@@ -1,6 +1,6 @@
 import { FUNCS, EXIT_FUNCS, insertion } from "./rule.js";
 import { schemaHtml, canDraw } from "./schema.js";
-import { candles, dataGroups, strategies, rng } from "./synth.js";
+import { dataGroups, strategies } from "./synth.js";
 import { drawCandles, drawLines, drawArea } from "./chart.js";
 import { feed, events, health, binanceLive } from "./feeds.js";
 import { paintBtc } from "./btcchart.js";
@@ -23,7 +23,6 @@ const lgRows = () => lgAll().filter((e) => (state.logOrigin ?? "All") === "All" 
   .filter((e) => (state.logStrat ?? "All") === "All" || e.origin === state.logStrat || String(e.message).includes(state.logStrat))
   .filter((e) => { const q = (state.form.logQ ?? "").trim().toLowerCase(); return !q || `${e.source} ${e.origin} ${e.event} ${e.message}`.toLowerCase().includes(q); })
   .map((e) => { const d = new Date(e.t); return { time: `${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}.${p2(d.getMilliseconds(), 3)}`, level: e.level.toUpperCase(), source: e.source, origin: e.origin, event: e.event, message: e.message, latency: e.latency ?? null }; }).filter((r) => (state.logSrc === "All" || r.source === state.logSrc) && (state.venue === "Both" || r.source === state.venue || r.source === "System" || r.source === "Strategy"));
-const cs = candles();
 export const logSelected = () => (state.logSel >= 0 ? lgRows()[state.logSel] : null);
 const $ = (s) => document.querySelector(s);
 // A compact dropdown sized like the pills beside it; picking a value filters at once.
@@ -37,7 +36,19 @@ const chip = (t, k) => `<span class="chip ${k}">⠿ ${t}</span>`;
 const strat = () => strategies[state.strat];
 export const V = () => (state.venue === "Both" ? state.focus : state.venue);
 const isPM = () => V() === "Polymarket";
+// The list is filled from the strategies file; a venue with none gets one blank draft to type into (never made-up rules).
+function ensureDrafts() {
+  const cur = strategies[state.strat];
+  for (const v of ["Hyperliquid", "Polymarket"]) {
+    const real = strategies.some((x) => x.venue === v && !x.placeholder);
+    if (real) for (let i = strategies.length - 1; i >= 0; i--) { const x = strategies[i]; if (x.placeholder && x.venue === v && !x.dirty && !x.saved && !x.entry && !x.exit && !x.short_entry) strategies.splice(i, 1); }
+    if (!strategies.some((x) => x.venue === v)) strategies.push({ venue: v, name: "New strategy", tf: v === "Polymarket" ? "5m" : "1m", entry: "", exit: "", short_entry: "", pnl: null, note: "new strategy", placeholder: true });
+  }
+  state.strat = Math.max(0, strategies.indexOf(cur));
+}
+ensureDrafts();
 export function normalize() {
+  ensureDrafts();
   if (state.venue !== "Both") state.focus = state.venue;
   // Greg is the strategy armed by default on Polymarket, picked once when the page loads; a later choice stays.
   const greg = strategies.findIndex((x) => x.name === "Greg" && x.venue === "Polymarket");
@@ -48,17 +59,10 @@ const hl = (x) => `<div class="c hl-only">${x}</div>`, pm = (x) => `<div class="
 const focusPills = () => (state.venue === "Both" ? `<span class="toggle">${["Polymarket", "Hyperliquid"].map((o) => `<button class="pill ${state.focus === o ? "on" : ""}" data-set="focus=${o}">${o === "Polymarket" ? "PM" : "HL"}</button>`).join("")}</span>` : "");
 const modeBadge = () => `<span class="mode ${state.live ? "live" : "paper"}">${state.live ? "LIVE" : "PAPER"}</span>`;
 const vtag = (v) => `<span class="vtag ${v === "Polymarket" ? "pm" : "hl"}">${v === "Polymarket" ? "PM" : "HL"}</span>`;
-const pmRules = {
-  entry: { text: "body = close - open\nminute >= 2 and up_price < 0.4 and body > 0", conds: [["minute", ">=", "2"], ["up_price", "<", "0.4"], ["body", ">", "0"]], live: [["up_price", "0.806"], ["body", "12.4"], ["minute", "2"], ["result", "FALSE"]] },
-  down: { text: "body = close - open\nminute >= 2 and up_price > 0.6 and body < 0", conds: [["minute", ">=", "2"], ["up_price", ">", "0.6"], ["body", "<", "0"]], live: [["up_price", "0.806"], ["body", "12.4"], ["minute", "2"], ["result", "FALSE"]] },
-  exit: { join: "or", text: "pnl >= 25 or pnl <= -30 or seconds_left < 30", conds: [["pnl", ">=", "25"], ["pnl", "<=", "-30"], ["seconds_left", "<", "30"]], live: [["pnl", "+4.2"], ["price", "0.31"], ["seconds_left", "148"], ["result", "FALSE"]], noVar: true },
-};
-const pmKind = (w) => (["up_price", "down_price", "minute", "seconds_left", "fair", "move"].includes(w) ? "pmv" : ["pnl", "price", "entry", "tp", "sl", "bars"].includes(w) ? "data" : /^\d/.test(w) || /^-?\d/.test(w) ? "math" : w === "body" ? "var" : "data");
-const pmTok = (text) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\b(and|or)\b/g, '<span style="color:var(--accent)">$1</span>').replace(/\b(up_price|down_price|minute|seconds_left|fair|move)\b/g, '<span style="color:#7f9bff">$1</span>').replace(/\bbody\b/g, '<span style="color:#e87aa6">body</span>').replace(/\b(close|open|pnl|price)\b/g, '<span style="color:#8ab4ff">$1</span>').replace(/(?<![\w#>])(-?\d+(\.\d+)?)\b/g, '<span style="color:#5fd6d0">$1</span>');
-const F0 = () => (isPM()
-  ? (() => { const r = pmRules[state.ruleSide] || pmRules.entry; return { v: r.noVar ? "" : "body", expr: "close - open", rhs: [["close", "data"], ["−", "math"], ["open", "data"]], cond: r.conds.flatMap(([a, o, b], n) => [...(n ? [[r.join || "and", "kw"]] : []), [a, pmKind(a)], [o, "math"], [b, pmKind(b)]]), conds: r.conds, text: r.text, live: r.live, tok: pmTok(r.text), noVar: r.noVar }; })()
-  : { v: "band", expr: "bollinger_lower(close, 20, 2)", rhs: [["Boll low", "ind"]], cond: [["close", "data"], ["<", "math"], ["band", "var"], ["and", "kw"], ["volume", "data"], [">", "math"], ["0", "math"]], conds: [["close", "<", "band"], ["volume", ">", "0"]], text: "band = bollinger_lower(close, 20, 2)\nclose < band and volume > 0", live: [["close", "8.032e4"], ["band", "8.018e4"], ["volume", "5.05"], ["result", "FALSE"]], tok: null });
-// The rule being edited is the selected strategy's own text; the tiles around it stay illustrative.
+const pmKind = (w) => (["up_price", "down_price", "minute", "seconds_left", "fair", "move", "price_age"].includes(w) ? "pmv" : ["pnl", "price", "entry", "tp", "sl", "bars"].includes(w) ? "data" : /^\d/.test(w) || /^-?\d/.test(w) ? "math" : w === "body" ? "var" : "data");
+const pmTok = (text) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\b(and|or)\b/g, '<span style="color:var(--accent)">$1</span>').replace(/\b(up_price|down_price|minute|seconds_left|fair|move|price_age)\b/g, '<span style="color:#7f9bff">$1</span>').replace(/\bbody\b/g, '<span style="color:#e87aa6">body</span>').replace(/\b(close|open|pnl|price)\b/g, '<span style="color:#8ab4ff">$1</span>').replace(/(?<![\w#>])(-?\d+(\.\d+)?)\b/g, '<span style="color:#5fd6d0">$1</span>');
+const F0 = () => ({ text: "", tok: null });
+// The rule being edited is the selected strategy's own text.
 const ruleText = () => { const v = strat()?.[ruleKey(state.ruleSide)]; return typeof v === "string" ? v : null; };
 const F = () => { const f = F0(), t = ruleText(); return t == null ? f : { ...f, text: t, tok: isPM() ? pmTok(t) : null }; };
 const esc = (t) => String(t ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -104,7 +108,7 @@ const explainWell = () => {
   const w = state.codeSel, N = NOTES.data;
   if (!w) return `<div class="well"><b class="sec" style="font-size:10px">About a word</b><div class="cap" style="margin-top:6px">Click a variable or a function to see what it is and how to write it.</div></div>`;
   const isFn = w in FUNCS, note = N?.notes?.[w] ?? "…", ex = isFn ? insertion(w).join("").replace(/,/g, ", ") : null;
-  const use = isFn ? `${ex}` : w === "model_p" ? "model_p >= 0.6" : w === "fair" ? "minute == 3 and fair - up_price >= 0.3" : w === "move" ? "move >= 0.1 and up_price < 0.6" : ["pnl", "tp", "sl"].includes(w) ? (w === "pnl" ? "pnl >= tp or pnl <= -sl" : `pnl ${w === "tp" ? ">=" : "<="} ${w === "tp" ? "tp" : "-sl"}`) : ["entry", "bars", "price"].includes(w) && state.ruleSide === "exit" ? (w === "bars" ? "bars >= 12" : w === "price" ? "price > entry * 1.01" : "price < entry * 0.99") : isPM() && ["up_price", "down_price"].includes(w) ? `${w} < 0.4` : w === "minute" ? "minute >= 2" : w === "seconds_left" ? "seconds_left < 60" : `${w} > sma(${w}, 20)`;
+  const use = isFn ? `${ex}` : w === "model_p" ? "model_p >= 0.6" : w === "fair" ? "minute == 3 and fair - up_price >= 0.3" : w === "move" ? "move >= 0.1 and up_price < 0.6" : w === "price_age" ? "price_age <= 30" : ["pnl", "tp", "sl"].includes(w) ? (w === "pnl" ? "pnl >= tp or pnl <= -sl" : `pnl ${w === "tp" ? ">=" : "<="} ${w === "tp" ? "tp" : "-sl"}`) : ["entry", "bars", "price"].includes(w) && state.ruleSide === "exit" ? (w === "bars" ? "bars >= 12" : w === "price" ? "price > entry * 1.01" : "price < entry * 0.99") : isPM() && ["up_price", "down_price"].includes(w) ? `${w} < 0.4` : w === "minute" ? "minute >= 2" : w === "seconds_left" ? "seconds_left < 60" : `${w} > sma(${w}, 20)`;
   return `<div class="well" style="display:grid;gap:6px"><b class="sec" style="font-size:10px">${esc(w)}${isFn ? "()" : ""}</b><span style="font-size:12px;line-height:1.45">${esc(note)}</span><span class="cap">How to write it</span><code class="mono" style="font-size:12px;background:var(--bg);padding:4px 6px;border-radius:5px">${esc(use)}</code>${isFn ? `<span class="cap">${FUNCS[w]} argument${FUNCS[w] === 1 ? "" : "s"}${w in FUNCS && !["abs", "sqrt", "log", "min", "max"].includes(w) && !EXIT_FUNCS.includes(w) ? " · entry rules only" : ""}</span>` : ""}</div>`;
 };
 const noIndicators = () => isPM() && state.ruleSide === "exit"; // a cash-out rule reads the bet and the market, no indicators
@@ -220,9 +224,9 @@ function btcData() {
 }
 function hlData() {
   const S = feed.hl, c = S.series[`${S.coin}|${S.interval}`];
-  return c && c.length >= 2 && health(S).ok ? { live: true, candles: c, price: S.mids[S.coin] ?? c.at(-1).c } : { live: false, candles: cs, price: cs.at(-1).c };
+  return c && c.length >= 2 && health(S).ok ? { live: true, candles: c, price: S.mids[S.coin] ?? c.at(-1).c } : { live: false, candles: [], price: null };
 }
-const statusChip = (S) => { const h = health(S); return h.ok ? `<span class="up" style="font-size:11px">● live</span>` : `<span class="accent" style="font-size:11px" title="${h.why}">○ ${h.label} · demo data${h.why ? " · " + h.why : ""}</span>`; };
+const statusChip = (S) => { const h = health(S); return h.ok ? `<span class="up" style="font-size:11px">● live</span>` : `<span class="accent" style="font-size:11px" title="${h.why}">○ ${h.label} · no data${h.why ? " · " + h.why : ""}</span>`; };
 
 const pmCard = () => { const d = pmData(), pl = feed.pm.latency, sel = state.pmSel === "DOWN" ? d.down : d.up, ret = sel.ask ? (1 / sel.ask - 1) * 100 : null, delta = d.btc && d.target ? ((d.btc - d.target) / d.target) * 100 : null;
   const tile = (n, o) => `<div class="tile ${state.pmSel === n ? (n === "UP" ? "up" : "down") : ""}" data-set="pmSel=${n}" style="cursor:pointer" title="Show ${n} details"><div class="row between"><b class="${n === "UP" ? "up" : "down"}">${n}</b><span class="${n === "UP" ? "up" : "down"}" style="font-size:24px;font-weight:700">${(o.mid * 100).toFixed(1)}¢</span></div><div style="height:3px;background:var(--${n === "UP" ? "up" : "down"});width:${Math.min(100, o.mid * 100)}%;margin:4px 0 8px;border-radius:2px"></div><div class="row between" style="font-size:11px"><span class="faint">bid ${cents(o.bid)} · ask ${cents(o.ask)}</span><b class="${n === "UP" ? "muted" : "down"}">${o.ask ? "×" + (1 / o.ask).toFixed(2) : ""}</b></div></div>`;
@@ -234,7 +238,7 @@ const pmCard = () => { const d = pmData(), pl = feed.pm.latency, sel = state.pmS
       <div class="grid g2" style="gap:8px">${tile("UP", d.up)}${tile("DOWN", d.down)}</div>
       <div class="grid g2" style="font-size:11px;gap:2px 20px">${[["SPREAD", sel.bid != null && sel.ask != null ? `${Math.round((sel.ask - sel.bid) * 100)}¢` : d.spread, "LIQUIDITY", d.liquidity], ["DEPTH", d.depth, "TARGET", d.target ? pxFmt(d.target) : "—"], ["BTC", d.btc ? pxFmt(d.btc) : "—", "Δ OPEN", delta == null ? "—" : (delta >= 0 ? "+" : "") + delta.toFixed(2) + "%"], ["RETURN", ret == null ? "—" : "+" + ret.toFixed(0) + "%", "PER $100", sel.ask ? "$" + (100 / sel.ask).toFixed(0) : "—"]].map(([a, b, c, e]) => `<div class="row"><span class="faint" style="width:56px">${a}</span><b>${b}</b></div><div class="row"><span class="faint" style="width:70px">${c}</span><b class="${c === "Δ OPEN" && delta != null ? (delta >= 0 ? "up" : "down") : ""}">${e}</b></div>`).join("")}</div>
       <div class="cap" style="padding:2px 0"><b class="${state.pmSel === "UP" ? "up" : "down"}">${state.pmSel}</b> selected: ${state.pmSel} at ${cents(sel.ask)} pays ${sel.ask ? "$" + (100 / sel.ask).toFixed(0) : "—"} per $100 if it wins. Click a tile to switch.</div>
-      <div class="row between" style="margin-top:6px"><b class="sec" style="color:var(--muted)">BTC / USD${health(feed.hl).ok ? "" : " · demo"}</b><b class="${delta == null ? "muted" : delta >= 0 ? "up" : "down"}" style="font-size:11px">${delta == null ? "" : (delta >= 0 ? "ABOVE " : "BELOW ") + (delta >= 0 ? "+" : "") + delta.toFixed(2) + "%"}</b></div><canvas id="btc"></canvas>
+      <div class="row between" style="margin-top:6px"><b class="sec" style="color:var(--muted)">BTC / USD${health(feed.hl).ok ? "" : " · no feed"}</b><b class="${delta == null ? "muted" : delta >= 0 ? "up" : "down"}" style="font-size:11px">${delta == null ? "" : (delta >= 0 ? "ABOVE " : "BELOW ") + (delta >= 0 ? "+" : "") + delta.toFixed(2) + "%"}</b></div><canvas id="btc"></canvas>
       <b class="sec" style="color:var(--muted)">Tape</b><div class="mono" style="font-size:11px;color:var(--muted);display:grid;gap:1px">${d.tape.map((t) => `<div style="display:grid;grid-template-columns:80px 70px 1fr auto"><span>${t.time}</span><span class="${t.side === "UP" ? "up" : "down"}">${t.side}</span><span style="text-align:right;padding-right:30px">${cents(t.px)}</span><span>× ${(+t.size).toFixed(2)}</span></div>`).join("") || `<div>waiting for trades…</div>`}</div>${posStrip("Polymarket")}</section>`; };
 
 const COINS = ["HYPE", "BTC", "ETH", "SOL"];
@@ -256,15 +260,14 @@ const hlCard = () => { const h = hlData(), S = feed.hl;
 const bookRows = (side, n) => {
   const S = feed.hl, b = S.status === "live" && S.book?.coin === S.coin ? S.book : null;
   if (b) { const lv = (side === "ask" ? b.asks : b.bids).slice(0, n), mx = Math.max(...lv.map((l) => l.sz), 1e-9), rows = lv.map((l) => `<div class="book-row mono"><span></span><span class="${side === "ask" ? "down" : "up"}">${pxFmt(l.px)}</span><span class="muted">${l.sz >= 1000 ? l.sz.toFixed(0) : l.sz.toFixed(2)}</span><span class="faint">${compact(l.px * l.sz)}</span><i style="width:${(l.sz / mx) * 100}%;background:var(--${side === "ask" ? "down" : "up"})"></i></div>`); return (side === "ask" ? rows.reverse() : rows).join(""); }
-  return Array.from({ length: n }, (_, i) => { const r = rng(40 + i + (side === "ask" ? 0 : 9)), w = 20 + r() * 80, px = side === "ask" ? 76.4 + (n - i) * 0.01 : 76.26 - i * 0.01; return `<div class="book-row mono"><span></span><span class="${side === "ask" ? "down" : "up"}">${px.toFixed(3)}</span><span class="muted">${(200 + r() * 4000).toFixed(0)}</span><span class="faint">${(1 + r() * 30).toFixed(1)}k</span><i style="width:${w}%;background:var(--${side === "ask" ? "down" : "up"})"></i></div>`; }).join("");
+  return side === "ask" ? `<div class="cap" style="padding:10px 4px">No order book: the Hyperliquid feed is not live.</div>` : "";
 };
 const posStrip = (venue) => { const rows = P.positions.filter((p) => p.venue === venue); if (state.venue !== "Both") return "";
   return `<div style="border-top:1px solid var(--border);padding-top:6px;display:grid;gap:4px"><span class="cap">Paper positions</span>${rows.map((r) => `<div class="row between mono" style="font-size:11px"><span>${r.market} ${r.kind === "bet" ? r.side : r.side + " " + r.lev + "x"} <span class="muted">${r.kind === "bet" ? "$" + r.stake.toFixed(0) + " @ " + cents(r.entry) : "$" + r.size.toFixed(0) + " @ " + pxFmt(r.entry)}</span></span><span class="row">${pnlCell(pnlOf(feed, r), baseOf(r))}<button class="btn sm" data-act="close-${r.id}">Close</button></span></div>`).join("") || `<span class="cap">none open</span>`}</div>`; };
-const DEMO_MIDS = { HYPE: 76.2, BTC: 75760, ETH: 3100, SOL: 165 };
-const midOf = (c) => feed.hl.mids[c] ?? DEMO_MIDS[c];
+const midOf = (c) => feed.hl.mids[c] ?? null;
 const homePM = () => { const d = pmData(); return `<div style="display:grid;gap:10px;align-content:start"><b class="sec" style="font-size:10px;color:var(--muted)">Polymarket · BTC 5m</b><div class="grid g2"><div class="tile up" style="display:flex;justify-content:space-between;align-items:center"><span class="up mono" style="font-size:10px">UP</span><b class="up mono" style="font-size:17px">${(d.up.mid * 100).toFixed(1)}¢</b></div><div class="tile down" style="display:flex;justify-content:space-between;align-items:center"><span class="down mono" style="font-size:10px">DOWN</span><b class="down mono" style="font-size:17px">${(d.down.mid * 100).toFixed(1)}¢</b></div></div><div class="row between mono" style="font-size:11px"><span class="muted">closes in</span><b>${d.closes}</b></div><div class="progress"><i style="width:30%"></i></div><div class="row between mono" style="font-size:11px;border-top:1px solid var(--border);padding-top:10px"><span>BTC</span><span>${d.btc ? pxFmt(d.btc) : "—"}</span></div></div>`; };
 const homeHL = () => { const S = feed.hl, bk = S.book?.coin === state.coin && health(S).ok ? S.book : null, mid = midOf(state.coin);
-  const bid = bk?.bids[0]?.px ?? (mid ? mid * 0.99995 : null), ask = bk?.asks[0]?.px ?? (mid ? mid * 1.00005 : null);
+  const bid = bk?.bids[0]?.px ?? null, ask = bk?.asks[0]?.px ?? null;      // no book, no bid or ask: never derived from the mid
   return `<div style="display:grid;gap:10px;align-content:start"><b class="sec" style="font-size:10px;color:var(--muted)">Hyperliquid · ${state.coin} perp</b>
   <div class="grid g2"><div class="tile up" style="display:flex;justify-content:space-between;align-items:center"><span class="up mono" style="font-size:10px">BID</span><b class="up mono" style="font-size:17px">${bid != null ? pxFmt(bid) : "—"}</b></div><div class="tile down" style="display:flex;justify-content:space-between;align-items:center"><span class="down mono" style="font-size:10px">ASK</span><b class="down mono" style="font-size:17px">${ask != null ? pxFmt(ask) : "—"}</b></div></div>
   <div class="row between mono" style="font-size:11px"><span class="muted">spread</span><b>${bid != null && ask != null ? pxFmt(ask - bid) : "—"}</b></div>
@@ -525,7 +528,6 @@ function schemaMode() {
 function formulaMode() { return formulaView(bctx()); }
 function rulesMode() { return rulesView(bctx()); }
 function codeMode() {
-  const tok = F().tok || `<span style="color:#e87aa6">band</span> = <span style="color:var(--up)">bollinger_lower</span>(<span style="color:#8ab4ff">close</span>, <span style="color:#5fd6d0">20</span>, <span style="color:#5fd6d0">2</span>)\n<span style="color:#8ab4ff">close</span> &lt; <span style="color:#e87aa6">band</span> <span style="color:var(--accent)">and</span> <span style="color:#8ab4ff">volume</span> &gt; <span style="color:#5fd6d0">0</span>`;
   return `<div class="grid grow" style="grid-template-columns:1fr 250px;gap:8px;min-height:0"><div class="well" style="display:flex;flex-direction:column;gap:6px"><div class="row between"><b class="mono" style="font-size:11px">formula.txt</b><span class="cap" style="font-size:10px">the code the tiles stand for — editable</span></div><textarea class="code grow" data-sfield="${ruleKey(state.ruleSide)}" spellcheck="false" style="background:var(--well);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:10px;font:12px/1.6 var(--mono);resize:none;min-height:120px">${esc(F().text)}</textarea><div class="row between"><span class="cap" style="font-size:10px">checked by the engine as you type</span>${validBadge()}</div></div>
   <div style="display:grid;gap:8px;grid-template-rows:minmax(0,1fr) auto auto;min-height:0"><div class="well" style="overflow:auto;min-height:0"><b class="sec" style="font-size:10px">Variables</b><div style="display:grid;gap:4px;font-size:11px;margin-top:6px">${Object.entries(varGroups()).map(([g, a]) => `<span class="cap" style="font-size:10px;letter-spacing:.1em;margin-top:4px">${g.toUpperCase()}</span>${a.map((d) => `<div class="row between click ${state.codeSel === d ? "sel" : ""}" data-set="codeSel=${d}" style="cursor:pointer;${g.startsWith("Polymarket") ? "color:#7f9bff" : ""}"><span>${d}</span><span class="muted">float</span></div>`).join("")}`).join("")}<span class="cap" style="font-size:10px;letter-spacing:.1em;margin-top:4px">FUNCTIONS</span>${Object.entries(FUNCS).filter(([k]) => state.ruleSide !== "exit" || EXIT_FUNCS.includes(k)).map(([k, v]) => [k + "()", v + (v === 1 ? " arg" : " args")]).map(([a, b]) => `<div class="row between click ${state.codeSel === a.slice(0, -2) ? "sel" : ""}" data-set="codeSel=${a.slice(0, -2)}" style="cursor:pointer"><span>${a}</span><span class="muted">${b}</span></div>`).join("")}</div></div><div class="well"><b class="sec" style="font-size:10px">Values</b><div class="row between" style="font-size:11px;margin-top:6px"><span>close</span><span class="muted mono">${isPM() ? btcData().candles.at(-1)?.c != null ? pxFmt(btcData().candles.at(-1).c) : "—" : pxFmt(hlData().candles.at(-1)?.c)}</span></div><div class="cap">the last close on the live chart</div><div class="row between" style="font-size:11px;margin-top:6px"><span>rule</span>${validBadge()}</div><div class="cap">checked by the engine</div></div>${explainWell()}</div></div>`;
 }
@@ -542,7 +544,11 @@ export function draw() {
   const fmtP = (v) => pctS(v, 1);
   if ($("#hl")) {
     if (bt) { const S = W()?.snap; if (S?.candles?.length) drawCandles($("#hl"), S.candles.map(([t, o2, h, l, c, v]) => ({ t, o: o2, h, l, c, v })), { ...o, markers: S.markers.map((m) => ({ i: m.i, side: m.side === "in" ? "buy" : "sell" })), axis: 64 }); }
-    else drawCandles($("#hl"), location.hash === "#live" ? panWindow(state.venue === "Polymarket" ? btcData().candles : hlData().candles) : cs.slice(-120), { ...o, markers: [], axis: bt ? 0 : 64 });
+    else {
+      const all = state.venue === "Polymarket" ? btcData().candles : hlData().candles, shown = location.hash === "#live" ? panWindow(all) : all.slice(-120);
+      if (shown.length >= 2) drawCandles($("#hl"), shown, { ...o, markers: [], axis: bt ? 0 : 64 });
+      else { const cv = $("#hl"), g = cv.getContext("2d"); g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, cv.width, cv.height); }   // no candles yet: blank, not invented
+    }
   }
   if ($("#hlmini")) { const c = hlData().candles.slice(-60).map((x) => x.c); drawLines($("#hlmini"), [{ v: c, color: "--accent", fill: true }]); }
   if ($("#tr")) drawLines($("#tr"), [{ v: JSON.parse($("#tr").dataset.series), color: "--accent" }], { grid: true, fmt: (v) => (v >= 0 ? "+$" : "-$") + Math.abs(v).toFixed(0) });
@@ -700,21 +706,15 @@ export async function engAct(a, render, toast) {
   }
 }
 
-// The Polymarket BTC chart: live samples when the feeds are up, otherwise a synthetic walk so the animation still shows.
-const demo = { t: 0, pts: [], p: 75740 };
+// The Polymarket BTC chart: live samples when the feeds are up, otherwise nothing.
 function btcFeed() {
   const m = feed.pm.market, ticks = feed.hl.btcTicks || [], live = health(feed.hl).ok && ticks.length > 1, now = Date.now();
   if (live) {
     const c = feed.hl.series["BTC|1m"] || [], first = ticks[0].t, back = c.filter((x) => x.t + 60000 < first && x.t + 60000 > now - 16 * 60e3).flatMap((x) => [{ t: x.t, p: x.o }, { t: x.t + 60000, p: x.c }]);
     return { points: [...back, ...ticks], target: feed.pm.target, startMs: m?.startMs, endMs: m?.endMs, windows: feed.pm.windows, key: `${location.hash}|btc`, mode: "1m" };
   }
-  if (!demo.t) { demo.t = now - 16 * 60e3; }
-  const r = rng(Math.floor(now / 500));
-  while (demo.t < now) { demo.t += 500; demo.p += (r() - 0.5) * 14 + (75740 - demo.p) * 0.01; demo.pts.push({ t: demo.t, p: demo.p }); }
-  while (demo.pts.length && demo.pts[0].t < now - 16 * 60e3) demo.pts.shift();
-  const start = Math.floor(now / 300e3) * 300e3, at = (s) => demo.pts.find((x) => x.t >= s)?.p ?? demo.pts[0].p;
-  const windows = [0, 1, 2].map((k) => ({ start: start - k * 300e3, end: start - k * 300e3 + 300e3, target: at(start - k * 300e3) }));
-  return { points: demo.pts, target: windows[0].target, startMs: start, endMs: start + 300e3, windows, key: `${location.hash}|btc`, mode: "1m" };
+  const start = Math.floor(now / 300e3) * 300e3;      // no feed: an empty chart, never a made-up line
+  return { points: [], target: null, startMs: start, endMs: start + 300e3, windows: [], key: `${location.hash}|btc`, mode: "1m" };
 }
 export function paintAll() {
   const els = ["#btc", "#btc2"].map((s) => $(s)).filter(Boolean);

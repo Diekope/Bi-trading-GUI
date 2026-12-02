@@ -1,5 +1,5 @@
 // The engine, through serve.py's /api routes: the same Python backtests the desktop app runs.
-// Without the server (file://, a static host) every call fails and the screens keep their demo numbers.
+// Without the server (file://, a static host) every call fails and the screens show no data.
 import { strategies } from "./synth.js";
 
 export const E = {
@@ -23,7 +23,7 @@ export async function api(path, body) {
   return j;
 }
 
-// A saved strategy joins the list (same name and venue: replaces the demo one).
+// A saved strategy joins the list (same name and venue: replaces the one in the list).
 export function mergeSaved(list) {
   for (const s of list) {
     const row = { venue: s.venue, name: s.name, tf: s.timeframe || "1m", saved: true, note: "saved strategy", entry: s.entry, exit: s.exit, short_entry: s.short_entry, model: s.model || "" };

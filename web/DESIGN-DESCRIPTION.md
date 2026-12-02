@@ -98,7 +98,7 @@ Selecting the DOWN tile:
 ![Live in LIVE mode refusing an order](docs/screens/22-live-mode-refuses-orders.png)
 `docs/screens/22-live-mode-refuses-orders.png`
 
-- A feed that is not delivering: the column says `error` (or `stale`, `connecting`) and `demo data`, a chip appears in the top bar, and the cause is in Logs. In this capture Polymarket is on demo data while Hyperliquid is connected but its candles did not load, so its chart is labelled as a demo chart.
+- A feed that is not delivering: the column says `error` (or `stale`, `connecting`) and `no data`, a chip appears in the top bar, and the cause is in Logs. The chart and book of a feed that is down are left empty (nothing is generated in their place; older screenshots in `docs/screens/` still show the earlier demo data).
 
 ![Live with feeds degraded](docs/screens/23-feeds-offline.png)
 `docs/screens/23-feeds-offline.png`

@@ -114,8 +114,18 @@ export async function mlAct(a, render, toast) {
     if (a === "ml-save") { await ensureSaved(toast); render(); return; }
     if (a.startsWith("ml-open-")) {
       const name = a.slice(8), r = await api("/api/ml/model", { name });
-      M.res = r.result; M.rule = null; M.saved = name; M.hold = null; M.job = { id: "", state: "opened", fraction: 1, text: "" };
+      M.list = false; M.res = r.result; M.rule = null; M.saved = name; M.hold = null; M.job = { id: "", state: "opened", fraction: 1, text: "" };
       X.state.form.mlName = name; render(); return;
+    }
+    if (a === "ml-list") { M.list = !M.list; render(); return; }
+    if (a.startsWith("ml-ren-")) {
+      const name = a.slice(7);
+      const { value, input } = await X.ask({ title: `Rename the model "${name}"`, text: "Its weights and figures stay as they are, and saved strategies that read it follow the new name.", input: name, buttons: [{ label: "Cancel", value: null }, { label: "Rename", value: "ok", cls: "accent" }] });
+      if (!value || !String(input ?? "").trim() || String(input).trim() === name) return;
+      const r = await api("/api/ml/models/rename", { name, to: String(input).trim() });
+      if (M.saved === name) M.saved = r.renamed;
+      if (X.state.form.mlOpenPick === name) X.state.form.mlOpenPick = r.renamed;
+      await loadMl(true); toast(`Renamed to "${r.renamed}"${r.strategies ? `, ${r.strategies} strateg${r.strategies > 1 ? "ies" : "y"} updated` : ""}.`); render(); return;
     }
     if (a.startsWith("ml-del-")) {
       const name = a.slice(7);
@@ -158,6 +168,17 @@ export async function mlAct(a, render, toast) {
 const miniBar = (v, m, color = "var(--accent)") => `<span class="t"><i style="width:${Math.max(2, Math.min(100, (Math.abs(v) / (m || 1)) * 100))}%;background:${color}"></i></span>`;
 const metricCell = (p, k) => { const v = M.res.metrics?.[p]?.[k]; return v == null ? "—" : k === "accuracy" ? pct(v) : k === "auc" ? v.toFixed(2) : v.toFixed(3); };
 
+// Every saved model, one row each, with the three things to do with it.
+function modelsList(o) {
+  if (!o.models.length) return `<div class="cap" style="margin:auto;padding:24px">No saved model yet. Train one, then Save model.</div>`;
+  const btn = (act, name, label, extra = "") => `<button class="btn sm ${extra}" data-act="${act}-${X.esc(name)}">${label}</button>`;
+  const rows = o.models.map((m) => {
+    const now = M.saved === m.name ? ' <span class="up cap">open</span>' : "";
+    return `<tr><td><b>${X.esc(m.name)}</b>${now}</td><td class="cap">${X.esc(m.kind ?? "")}${m.custom ? " (custom)" : ""}</td><td class="cap">${m.timeframe ?? ""}</td><td>${m.accuracy != null ? pct(m.accuracy) : "—"}</td><td class="${m.test_return >= 0 ? "up" : "down"}">${m.test_return != null ? sgn(m.test_return) : "—"}</td><td class="cap">${m.up != null ? `${m.up} / ${m.down}` : ""}</td><td class="cap">${m.error ? `<span class="down">${X.esc(m.error)}</span>` : m.holdout ? "hold-out kept" : ""}</td><td style="white-space:nowrap">${btn("ml-open", m.name, "Open")} ${btn("ml-ren", m.name, "Rename")} ${btn("ml-del", m.name, "Delete", "down")}</td></tr>`;
+  }).join("");
+  return `<div style="overflow:auto;min-height:0;flex:1"><table class="nowrap"><tr><th>Model</th><th>Kind</th><th>Bars</th><th>Accuracy (test)</th><th>Rule return (test)</th><th>Up / down</th><th></th><th></th></tr>${rows}</table></div>`;
+}
+
 export function mlHtml() {
   if (!M.opts) { loadMl(); return `<section class="card" style="grid-column:1/-1"><div class="cap" style="margin:auto;padding:20px">${M.err ? `<span class="down">${X.esc(M.err)}</span>` : "reading the ML engine…"}</div></section>`; }
   const o = M.opts, ys = years(), running = M.job?.state === "running", pm = X.isPM(), kind = kindKey(), custom = customOf(), warn = missing();
@@ -193,9 +214,9 @@ export function mlHtml() {
       <div class="grid g2"><button class="btn" ${r ? "" : "disabled"} data-act="ml-holdout" title="score the locked hold-out, once">Score hold-out</button><button class="btn" ${r ? "" : "disabled"} data-act="ml-save">${M.saved ? "Saved" : "Save model"}</button></div></section>
     <section class="card" style="grid-column:1/-1"><div class="row between"><b class="sec">Results · test set</b><span class="row"><input type="text" ${bind("mlName", "BTC direction")} style="width:220px;font-family:var(--ui)" title="the model's name">
         <select data-bind="mlOpenPick" style="width:170px;font-family:var(--ui)"><option value="">Saved models…</option>${o.models.map((m) => `<option ${f("mlOpenPick", "") === m.name ? "selected" : ""}>${X.esc(m.name)}</option>`).join("")}</select>
-        <button class="btn" data-act="ml-open-${X.esc(f("mlOpenPick", ""))}" ${f("mlOpenPick", "") ? "" : "disabled"}>Open</button><button class="btn" data-act="ml-del-${X.esc(f("mlOpenPick", ""))}" ${f("mlOpenPick", "") ? "" : "disabled"}>Delete</button>
+        <button class="btn" data-act="ml-open-${X.esc(f("mlOpenPick", ""))}" ${f("mlOpenPick", "") ? "" : "disabled"}>Open</button><button class="btn" data-act="ml-ren-${X.esc(f("mlOpenPick", ""))}" ${f("mlOpenPick", "") ? "" : "disabled"}>Rename</button><button class="btn" data-act="ml-del-${X.esc(f("mlOpenPick", ""))}" ${f("mlOpenPick", "") ? "" : "disabled"}>Delete</button><button class="btn ${M.list ? "accent" : ""}" data-act="ml-list" title="every saved model, with Open, Rename and Delete">Models (${o.models.length})</button>
         <button class="btn" data-act="ml-strat" ${r && !pm ? "" : "disabled"} title="${pm ? "Polymarket rules cannot read model_p yet: use the model live" : "save a strategy that trades model_p"}">Save strategy</button><button class="btn accent" data-act="ml-bt" ${r && !pm ? "" : "disabled"}>Run full backtest</button></span></div>
-      ${r ? `<div class="grid" style="grid-template-columns:1fr 1fr 1fr;gap:20px;flex:1;min-height:0"><div><table><tr><th style="text-align:center">Metric</th><th style="text-align:center">Train</th><th style="text-align:center">Valid</th><th style="text-align:center">Test</th></tr>${[["Accuracy", "accuracy"], ["AUC", "auc"], ["Log loss", "logloss"]].map(([l, k]) => `<tr><td style="font-size:12px">${l}</td>${["train", "valid", "test"].map((p) => `<td style="text-align:center">${metricCell(p, k)}</td>`).join("")}</tr>`).join("")}</table>
+      ${M.list ? modelsList(o) : r ? `<div class="grid" style="grid-template-columns:1fr 1fr 1fr;gap:20px;flex:1;min-height:0"><div><table><tr><th style="text-align:center">Metric</th><th style="text-align:center">Train</th><th style="text-align:center">Valid</th><th style="text-align:center">Test</th></tr>${[["Accuracy", "accuracy"], ["AUC", "auc"], ["Log loss", "logloss"]].map(([l, k]) => `<tr><td style="font-size:12px">${l}</td>${["train", "valid", "test"].map((p) => `<td style="text-align:center">${metricCell(p, k)}</td>`).join("")}</tr>`).join("")}</table>
         <div class="cap" style="margin-top:8px;line-height:1.6">${r.kind}${r.custom ? " (custom)" : ""} · ${X.n0(r.samples.train)} train, ${X.n0(r.samples.valid)} valid, ${X.n0(r.samples.test)} test${r.samples.holdout ? `, ${X.n0(r.samples.holdout)} held out` : ""} bars${r.gap != null ? `<br>train − test accuracy: <b class="${r.gap > 5 ? "down" : ""}">${r.gap.toFixed(1)} pts</b>${r.gap > 5 ? " (overfitting)" : ""}` : ""}${r.trials ? `<br>models tried against this hold-out: <b>${r.trials}</b>` : ""}${Object.keys(r.tuned || {}).length ? `<br>auto-tuned: ${X.esc(JSON.stringify(r.tuned))}` : ""}</div>
         ${M.hold ? `<div class="well" style="margin-top:8px;display:grid;gap:3px;font-size:12px"><b class="sec" style="font-size:10px">Hold-out${M.hold.again ? " (stored answer)" : ""} · ${day(M.hold.start)} → ${day(M.hold.end)}</b><span>${X.n0(M.hold.signals)} signals · hit rate ${pct(M.hold.hit_rate)}</span><span>strategy <b class="${cls(M.hold.strategy_return)}">${sgn(M.hold.strategy_return)}</b> · buy &amp; hold ${sgn(M.hold.hold_return)}</span><span class="cap">p = ${M.hold.p_value == null ? "—" : M.hold.p_value.toFixed(3)}, adjusted for ${M.hold.trials} tried: <b>${M.hold.adjusted_p == null ? "—" : M.hold.adjusted_p.toFixed(3)}</b></span></div>` : ""}</div>
         <div><span class="cap">Feature importance</span>${(r.importance || []).slice(0, 8).map(([k, v], _i, all) => { const lab = o.features.find((x) => x.key === k)?.label ?? k.replace(/^custom:/, ""), m = Math.max(...all.map((x) => Math.abs(x[1])), 1e-9); return `<div class="hbar" style="margin-top:6px"><span class="l" style="width:110px;font-size:11px">${X.esc(lab)}</span>${miniBar(v, m)}</div>`; }).join("") || `<div class="cap">no ranking for this model</div>`}</div>

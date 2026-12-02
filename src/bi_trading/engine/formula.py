@@ -81,7 +81,7 @@ ENTRY_FIELDS = FIELDS + NO_HISTORY + ("price",)
 # window the decision is (1 to 4) and `seconds_left` what remains of it. `fair` is the
 # Up share's price implied by Bitcoin's own move since the window opened (`binary_price`),
 # and `move` that move in percent: `fair - up_price` is how far the market lags the move.
-POLYMARKET_FIELDS = ("up_price", "down_price", "seconds_left", "minute", "fair", "move")
+POLYMARKET_FIELDS = ("up_price", "down_price", "seconds_left", "minute", "fair", "move", "price_age")
 PM_ENTRY_FIELDS = FIELDS + ("price",) + POLYMARKET_FIELDS
 PM_EXIT_FIELDS = EXIT_FIELDS + FIELDS + POLYMARKET_FIELDS
 
@@ -93,6 +93,7 @@ FIELD_NOTES: dict[str, str] = {
     "minute": "minutes into the market when the rule is checked, 1 to 4",
     "fair": "the Up share's price implied by Bitcoin's move since the window opened and its recent volatility, 0 to 1 (fair - up_price: how far the market lags)",
     "move": "Bitcoin's change since the window opened, in percent",
+    "price_age": "seconds since the last trade the up_price comes from (live it is always about 0; in the history it is often tens of seconds, which is what a backtest on stale prices can exploit)",
     "open": "the bar's opening price",
     "high": "the bar's highest price",
     "low": "the bar's lowest price",

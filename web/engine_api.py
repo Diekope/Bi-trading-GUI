@@ -164,7 +164,7 @@ def list_strategies(_body: dict | None = None) -> dict:
 
 
 def _is_pm(s) -> bool:
-    words = ("up_price", "down_price", "seconds_left", "minute", "fair", "move")
+    words = ("up_price", "down_price", "seconds_left", "minute", "fair", "move", "price_age")
     return any(w in f"{s.entry} {s.exit} {s.short_entry}" for w in words)
 
 

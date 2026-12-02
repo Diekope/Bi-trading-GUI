@@ -155,6 +155,30 @@ def test_names_that_read_alike_keep_separate_models() -> None:
     assert sorted(store.model_names()) == ["A b", "a-b"]
 
 
+def test_renaming_a_model_moves_it_whole_and_keeps_the_hold_out_answer() -> None:
+    from bi_trading.ml import store
+
+    model, _, _ = trained_model()
+    store.save_model(model, "first")
+    info = store._paths("first")[0]
+    body = __import__("json").loads(info.read_text())
+    body["holdout"] = {"kept": 1}                       # a stored hold-out answer travels with the model
+    info.write_text(__import__("json").dumps(body))
+    before = store.load_model("first").test_start
+    assert store.rename_model("first", " second ") == "second"
+    assert store.model_names() == ["second"]
+    assert store.load_model("second").test_start == before
+    assert __import__("json").loads(store._paths("second")[0].read_text())["holdout"] == {"kept": 1}
+    assert not store._paths("first")[0].exists() and not store._paths("first")[1].exists()
+    store.save_model(model, "third")
+    with pytest.raises(ValueError, match="already exists"):
+        store.rename_model("second", "third")
+    with pytest.raises(ValueError, match="no model named"):
+        store.rename_model("ghost", "x")
+    with pytest.raises(ValueError, match="needs a name"):
+        store.rename_model("second", "  ")
+
+
 def test_changed_weights_are_refused_before_they_are_read() -> None:
     from bi_trading.ml import store
     from bi_trading.ml.train import MLError
