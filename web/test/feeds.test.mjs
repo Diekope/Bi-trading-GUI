@@ -199,3 +199,32 @@ test("hyperliquid account: open positions are read from the public state", () =>
 });
 
 test.after(() => { pmHandle?.stop(); setTimeout(() => process.exit(0), 50); });
+
+test("paper: a bet whose Gamma market never resolves settles from Binance, without a stored target", async () => {
+  const feed = F.feed; P.resetPaper();
+  P.P.positions.push({ id: 99, venue: "Polymarket", kind: "bet", market: "BTC 5m", slug: "btc-updown-5m-1", side: "UP", token: "tu", shares: 10, entry: 0.5, stake: 5, endMs: 1_000_300_000, target: null, openedAt: 1_000_000_000 });
+  P.P.cash.Polymarket = 995;
+  const klines = { 1_000_000_000: "100", 1_000_300_000: "101" };
+  const e = { ...F.defaultEnv(), now: () => 1_000_300_000 + 70_000, fetch: async (url) => {
+    if (url.includes("gamma")) return json([{ closed: false }]);
+    const t = Number(new URL(url).searchParams.get("startTime")); const o = klines[t];
+    return json(o ? [[t, o, o, o, o, "1"]] : []);
+  } };
+  P.tick(feed, e); await wait(60);
+  assert.equal(P.P.positions.some((p) => p.id === 99), false);
+  assert.match(P.P.history[0].reason, /resolved UP/);
+});
+
+test("fetchResolved asks Gamma for closed markets (a closed market is absent from the default list)", async () => {
+  let asked = "";
+  const side = await F.fetchResolved({ ...F.defaultEnv(), fetch: async (u) => { asked = u; return json([{ closed: true, outcomes: '["Up","Down"]', outcomePrices: '["1","0"]' }]); } }, "btc-updown-5m-1");
+  assert.match(asked, /closed=true/); assert.equal(side, "up");
+});
+
+test("paper: a position saved with a stale settling flag still settles", async () => {
+  const feed = F.feed; P.resetPaper();
+  P.P.positions.push({ id: 7, venue: "Polymarket", kind: "bet", market: "BTC 5m", slug: "btc-updown-5m-2", side: "UP", token: "tu", shares: 2, entry: 0.5, stake: 1, endMs: 2_000_300_000, target: 100, openedAt: 2_000_000_000, settling: true });
+  const e = { ...F.defaultEnv(), now: () => 2_000_300_000 + 5_000, fetch: async () => json([{ closed: true, outcomes: '["Up","Down"]', outcomePrices: '["1","0"]' }]) };
+  P.tick(feed, e); await wait(60);
+  assert.equal(P.P.positions.some((p) => p.id === 7), false);
+});

@@ -26,6 +26,8 @@ Errors carry a line and column so the editor can point at the character:
 
 from __future__ import annotations
 
+import copy
+
 import re
 from dataclasses import dataclass, field
 
@@ -123,6 +125,21 @@ FUNCTION_NOTES: dict[str, str] = {
     "bollinger_lower": "the lower Bollinger band, from a period and deviations",
     "bollinger_middle": "the middle Bollinger band, from a period and deviations",
     "bollinger_upper": "the upper Bollinger band, from a period and deviations",
+    "macd": "MACD line: the fast EMA minus the slow EMA",
+    "macd_signal": "the EMA of the MACD line (the signal line)",
+    "macd_hist": "MACD line minus its signal line",
+    "roc": "rate of change over N bars, in percent",
+    "atr": "average true range over N bars (a simple average), in price",
+    "atr_pct": "average true range as a percent of the close: how big a bar is",
+    "stoch_k": "stochastic %K: where the close sits between the lowest low and highest high of N bars, 0 to 100",
+    "stoch_d": "stochastic %D: the %K averaged over a few bars",
+    "williams_r": "Williams %R: -100 at the N-bar low, 0 at the N-bar high",
+    "donchian_upper": "the highest high of the last N bars (the breakout level)",
+    "donchian_lower": "the lowest low of the last N bars",
+    "vwap": "volume-weighted average price of the last N bars",
+    "volume_ratio": "this bar's volume over its N-bar average: above 1 is unusual activity",
+    "percent_b": "where a series sits in its Bollinger bands: 0 on the lower band, 1 on the upper",
+    "bandwidth": "Bollinger band width in percent of the middle band: how squeezed the market is",
 }
 
 # name -> (min arguments, max arguments). A `series` argument is any
@@ -145,6 +162,24 @@ FUNCTIONS: dict[str, tuple[int, int]] = {
     "bollinger_lower": (3, 3),   # bollinger_lower(series, period, deviations)
     "bollinger_middle": (3, 3),
     "bollinger_upper": (3, 3),
+    # Signal measures built from the ones above (see _COMPOSITES): they are
+    # rewritten into those functions when a rule is parsed, so every evaluator
+    # (list walk, NumPy, streaming) reads them without knowing about them.
+    "macd": (3, 3),              # macd(series, fast, slow)
+    "macd_signal": (4, 4),       # macd_signal(series, fast, slow, signal)
+    "macd_hist": (4, 4),
+    "roc": (2, 2),               # roc(series, bars): the change, in percent
+    "atr": (1, 1),               # atr(period): average true range, in price
+    "atr_pct": (1, 1),           # atr(period) as a percent of the close
+    "stoch_k": (1, 1),           # stoch_k(period): where the close sits in the high-low range, 0 to 100
+    "stoch_d": (2, 2),           # stoch_d(period, smoothing)
+    "williams_r": (1, 1),        # -100 to 0
+    "donchian_upper": (1, 1),    # the highest high of N bars
+    "donchian_lower": (1, 1),    # the lowest low of N bars
+    "vwap": (1, 1),              # volume-weighted average close of N bars
+    "volume_ratio": (1, 1),      # volume over its N-bar average
+    "percent_b": (3, 3),         # percent_b(series, period, deviations): 0 at the lower band, 1 at the upper
+    "bandwidth": (3, 3),         # the Bollinger band width, in percent of the middle
 }
 
 # The functions an exit rule may call: maths, not indicators. Indicators say
@@ -494,6 +529,84 @@ class _Parser:
 # -- the checks -------------------------------------------------------------
 
 
+def _N(value):
+    return Number(float(value))
+
+
+def _call(func, *args):
+    return Call(func, tuple(args))
+
+
+def _bin(op, left, right):
+    return Binary(op, left, right)
+
+
+def _true_range():
+    close_before = _call("shift", Name("close"), _N(1))
+    return _call(
+        "max",
+        _bin("-", Name("high"), Name("low")),
+        _call(
+            "max",
+            _call("abs", _bin("-", Name("high"), close_before)),
+            _call("abs", _bin("-", Name("low"), _call("shift", Name("close"), _N(1)))),
+        ),
+    )
+
+
+def _macd(series, fast, slow):
+    return _bin("-", _call("ema", series, fast), _call("ema", copy.deepcopy(series), slow))
+
+
+def _stoch_k(period):
+    low = _call("lowest", Name("low"), period)
+    span = _bin("-", _call("highest", Name("high"), copy.deepcopy(period)), _call("lowest", Name("low"), copy.deepcopy(period)))
+    return _bin("*", _bin("/", _bin("-", Name("close"), low), span), _N(100))
+
+
+def _bands(series, period, dev):
+    return (
+        _call("bollinger_lower", series, period, dev),
+        _call("bollinger_upper", copy.deepcopy(series), copy.deepcopy(period), copy.deepcopy(dev)),
+        _call("bollinger_middle", copy.deepcopy(series), copy.deepcopy(period), copy.deepcopy(dev)),
+    )
+
+
+# name -> function(*already expanded arguments) -> a tree of the base functions.
+_COMPOSITES = {
+    "macd": _macd,
+    "macd_signal": lambda s, f, sl, sg: _call("ema", _macd(s, f, sl), sg),
+    "macd_hist": lambda s, f, sl, sg: _bin("-", _macd(s, f, sl), _call("ema", _macd(copy.deepcopy(s), copy.deepcopy(f), copy.deepcopy(sl)), sg)),
+    "roc": lambda s, n: _bin("*", _bin("/", _call("change", s, n), _call("shift", copy.deepcopy(s), copy.deepcopy(n))), _N(100)),
+    "atr": lambda p: _call("sma", _true_range(), p),
+    "atr_pct": lambda p: _bin("*", _bin("/", _call("sma", _true_range(), p), Name("close")), _N(100)),
+    "stoch_k": _stoch_k,
+    "stoch_d": lambda p, sm: _call("sma", _stoch_k(p), sm),
+    "williams_r": lambda p: _bin("-", _stoch_k(p), _N(100)),
+    "donchian_upper": lambda p: _call("highest", Name("high"), p),
+    "donchian_lower": lambda p: _call("lowest", Name("low"), p),
+    "vwap": lambda p: _bin("/", _call("sma", _bin("*", Name("close"), Name("volume")), p), _call("sma", Name("volume"), copy.deepcopy(p))),
+    "volume_ratio": lambda p: _bin("/", Name("volume"), _call("sma", Name("volume"), p)),
+    "percent_b": lambda s, p, d: (lambda lo, up, _m: _bin("/", _bin("-", copy.deepcopy(s), lo), _bin("-", up, copy.deepcopy(lo))))(*_bands(s, p, d)),
+    "bandwidth": lambda s, p, d: (lambda lo, up, mid: _bin("*", _bin("/", _bin("-", up, lo), mid), _N(100)))(*_bands(s, p, d)),
+}
+
+
+def _expand(node):
+    """The tree with every composite call rewritten into the base functions."""
+    if isinstance(node, Call):
+        args = tuple(_expand(a) for a in node.args)
+        build = _COMPOSITES.get(node.func)
+        return build(*args) if build else Call(node.func, args, node.line, node.column)
+    if isinstance(node, Unary):
+        return Unary(node.op, _expand(node.operand))
+    if isinstance(node, Binary):
+        return Binary(node.op, _expand(node.left), _expand(node.right))
+    if isinstance(node, Assignment):
+        return Assignment(node.name, _expand(node.value), node.line, node.column)
+    return node
+
+
 def _check(node: object, scope: set[str], functions: dict) -> None:
     if isinstance(node, Number):
         return
@@ -614,7 +727,24 @@ def parse(
         fields=tuple(fields),
     )
     _validate(formula, functions)
+    if any(_has_composite(a.value) for a in assignments) or _has_composite(last_node):
+        formula = Formula(
+            source=text,
+            assignments=tuple(_expand(a) for a in assignments),
+            condition=_expand(last_node),
+            fields=tuple(fields),
+        )
     return formula
+
+
+def _has_composite(node) -> bool:
+    if isinstance(node, Call):
+        return node.func in _COMPOSITES or any(_has_composite(a) for a in node.args)
+    if isinstance(node, Unary):
+        return _has_composite(node.operand)
+    if isinstance(node, Binary):
+        return _has_composite(node.left) or _has_composite(node.right)
+    return False
 
 
 def tokens_to_text(tokens) -> str:

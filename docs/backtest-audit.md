@@ -165,7 +165,7 @@ between different amounts of risk.
 a run.
 
 ### 12. Sizing and liquidity are unrealistic
-**Status: partly fixed (2026-11-19).** An entry is capped at a share of the entry bar's traded value (`backtest.participation`, 1% by default, in the walk in Rust and Python and the stepped playback; settings file only). Still open: minimum lot, tick rounding, market impact beyond flat slippage, and the ML builder's own simulator (`rule_stats`), which has neither this cap nor the data-gap rule.
+**Status: partly fixed (2026-11-19).** An entry is capped at a share of the entry bar's traded value (`backtest.participation`, 1% by default, in the walk in Rust and Python and the stepped playback; settings file only). The Polymarket binary engine now takes a `max_stake` (dollars per bet, 0 = no cap; the web page defaults to 500), since a stake that follows the equity grew a winning run past anything a market could fill (equity near 1e170 on the full history). Still open: minimum lot, tick rounding, market impact beyond flat slippage, and the ML builder's own simulator (`rule_stats`), which has neither this cap nor the data-gap rule.
 
 One position at a time, sized from deployable cash and a `Max cash` cap, so returns
 depend on the cap. No minimum lot, tick rounding, volume limit or market impact. Volume

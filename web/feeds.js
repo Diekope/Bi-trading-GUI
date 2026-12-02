@@ -61,8 +61,8 @@ export function restoreLog(history = []) {
   if (events.length > LOG_MAX) events.length = LOG_MAX;
   emit();
 }
-export function logEvent(level, source, origin, event, message, now = Date.now()) {
-  events.unshift({ t: now, level, source, origin, event, message });
+export function logEvent(level, source, origin, event, message, now = Date.now(), latency = null) {
+  events.unshift({ t: now, level, source, origin, event, message, ...(latency != null ? { latency: Math.round(latency) } : {}) });
   if (events.length > LOG_MAX) events.pop();
   saveLog();
   emit();
@@ -383,7 +383,7 @@ export function startBinance(env = defaultEnv()) {
 }
 
 // The BTC price a window opened at: Binance's minute candle, else Hyperliquid's.
-async function fetchTarget(env, startMs) {
+export async function fetchTarget(env, startMs) {
   try {
     const r = await env.fetch(`${BN_REST}/klines?symbol=BTCUSDT&interval=1m&startTime=${startMs}&limit=1`);
     const c = parseBinanceKlines(await r.json())[0];
@@ -400,7 +400,7 @@ async function fetchTargetHL(env, startMs) {
 }
 
 export async function fetchResolved(env, slug) {
-  try { const r = await env.fetch(`${endpoints.gamma}/markets?slug=${encodeURIComponent(slug)}`); return r.ok ? resolvedSide(await r.json()) : null; } catch { return null; }
+  try { const r = await env.fetch(`${endpoints.gamma}/markets?slug=${encodeURIComponent(slug)}&closed=true`); return r.ok ? resolvedSide(await r.json()) : null; } catch { return null; }
 }
 
 // Each window keeps its target so the chart can scroll old windows left instead of restarting every 5 minutes.

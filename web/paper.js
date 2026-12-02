@@ -1,5 +1,5 @@
 // Paper trading against the live books. Nothing here ever talks to a venue's trading API.
-import { logEvent, fetchResolved, defaultEnv, emit } from "./feeds.js";
+import { logEvent, fetchResolved, fetchTarget, defaultEnv, emit } from "./feeds.js";
 
 const KEY = "bi-trading-sandbox-paper-v1";
 export const FEE = 0.0006; // 0.06 %, the Backtest default fee. Applied per side on Hyperliquid; Polymarket bets carry none.
@@ -7,6 +7,9 @@ const fresh = () => ({ cash: { Polymarket: 1000, Hyperliquid: 10000 }, start: { 
 const store = () => { try { return typeof localStorage === "undefined" ? null : localStorage; } catch { return null; } };
 function load() { try { const j = JSON.parse(store()?.getItem(KEY) || "null"); if (j && j.cash && Array.isArray(j.positions)) return j; } catch { /* corrupt: start over */ } return fresh(); }
 export const P = load();
+for (const p of P.positions) delete p.settling;
+let lastDelay = null;   // the fill delay the order just waited, logged as its latency
+export const setDelay = (ms) => { lastDelay = ms; };
 export const save = () => { try { store()?.setItem(KEY, JSON.stringify(P)); } catch { /* storage blocked */ } };
 export function resetPaper() { Object.assign(P, fresh()); save(); logEvent("info", "System", "Manual", "PAPER", "Paper account reset"); }
 
@@ -63,12 +66,12 @@ export function placePM(feed, side, stake, now = Date.now()) {
   if (!shares) return { ok: false, error: "Not enough depth on the ask side for that stake." };
   const pos = { id: P.seq++, venue: "Polymarket", kind: "bet", market: "BTC 5m", slug: m.slug, side, token: o.token, shares, entry: stake / shares, stake, endMs: m.endMs, target: S.target, openedAt: now };
   P.cash.Polymarket -= stake; P.positions.push(pos); save();
-  logEvent("info", "Polymarket", "Manual", "ORDER", `PAPER ${side} $${stake} @ ${(pos.entry * 100).toFixed(1)}¢ (${shares.toFixed(2)} sh)`, now);
+  logEvent("info", "Polymarket", "Manual", "ORDER", `PAPER ${side} $${stake} @ ${(pos.entry * 100).toFixed(1)}¢ (${shares.toFixed(2)} sh)`, now, lastDelay);
   return { ok: true, pos };
 }
 
 // `margin` is the cash put up; the position (notional) is margin x leverage.
-export function placeHL(feed, { coin, side, margin: stakeIn, lev, tp = 0, sl = 0 }, now = Date.now()) {
+export function placeHL(feed, { coin, side, margin: stakeIn, lev, tp = 0, sl = 0, trail = 0 }, now = Date.now()) {
   const S = feed.hl;
   if (S.status !== "live") return { ok: false, error: "Hyperliquid feed is not live, so there is no price to fill against." };
   if (!(stakeIn > 0) || !(lev >= 1 && lev <= 50)) return { ok: false, error: "Margin must be above 0 and leverage between 1 and 50." };
@@ -79,10 +82,41 @@ export function placeHL(feed, { coin, side, margin: stakeIn, lev, tp = 0, sl = 0
   if (!entry) return { ok: false, error: `No price for ${coin} yet.` };
   const fee = size * FEE, margin = stakeIn;
   if (margin + fee > P.cash.Hyperliquid) return { ok: false, error: `Margin $${(margin + fee).toFixed(2)} exceeds the paper cash ($${P.cash.Hyperliquid.toFixed(2)}).` };
-  const pos = { id: P.seq++, venue: "Hyperliquid", kind: "perp", market: coin, coin, side, size, lev, entry, qty: size / entry, margin, tp, sl, fee, openedAt: now };
+  const pos = { id: P.seq++, venue: "Hyperliquid", kind: "perp", market: coin, coin, side, size, lev, entry, qty: size / entry, margin, tp, sl, trail: trail > 0 && tp > 0 ? trail : 0, fee, openedAt: now };
   P.cash.Hyperliquid -= margin + fee; P.positions.push(pos); save();
-  logEvent("info", "Hyperliquid", "Manual", "ORDER", `PAPER ${side} ${coin} $${size} x${lev} @ ${entry}`, now);
+  logEvent("info", "Hyperliquid", "Manual", "ORDER", `PAPER ${side} ${coin} $${size} x${lev} @ ${entry}`, now, lastDelay);
   return { ok: true, pos };
+}
+
+// A limit order rests until the book reaches its price, then fills like a market order against the book as it is.
+export function placeLimitHL(feed, spec, limit, now = Date.now()) {
+  if (!(limit > 0)) return { ok: false, error: "Enter a limit price above 0." };
+  if (!(spec.margin > 0) || !(spec.lev >= 1 && spec.lev <= 50)) return { ok: false, error: "Margin must be above 0 and leverage between 1 and 50." };
+  const px = feed.hl.mids[spec.coin];
+  if (px && (spec.side === "Long" ? limit >= px : limit <= px)) return { ok: false, error: `The limit ${limit} is already reached (price ${px}): use a market order, or a ${spec.side === "Long" ? "lower" : "higher"} limit.` };
+  P.pending ??= [];
+  const o = { id: P.seq++, venue: "Hyperliquid", ...spec, limit, createdAt: now };
+  P.pending.push(o); save();
+  logEvent("info", "Hyperliquid", "Manual", "ORDER", `PAPER limit ${spec.side} ${spec.coin} $${spec.margin * spec.lev} @ ${limit} resting`, now, lastDelay);
+  return { ok: true, pending: o };
+}
+export function cancelLimit(id, now = Date.now()) {
+  const o = (P.pending ??= []).find((x) => x.id === id); if (!o) return false;
+  P.pending = P.pending.filter((x) => x.id !== id); save();
+  logEvent("info", "Hyperliquid", "Manual", "CANCEL", `PAPER limit ${o.side} ${o.coin} @ ${o.limit} cancelled`, now);
+  return true;
+}
+function checkLimits(feed, now) {
+  let changed = false;
+  for (const o of [...(P.pending ??= [])]) {
+    const book = feed.hl.book?.coin === o.coin ? feed.hl.book : null, mid = feed.hl.mids[o.coin];
+    const px = o.side === "Long" ? (book?.asks[0]?.px ?? mid) : (book?.bids[0]?.px ?? mid);
+    if (px == null || !(o.side === "Long" ? px <= o.limit : px >= o.limit)) continue;
+    P.pending = P.pending.filter((x) => x.id !== o.id); changed = true;
+    const r = placeHL(feed, o, now);
+    if (!r.ok) logEvent("warn", "Hyperliquid", "Manual", "REJECT", `PAPER limit ${o.side} ${o.coin} @ ${o.limit}: ${r.error}`, now);
+  }
+  return changed;
 }
 
 function closeOut(pos, exitPx, pnl, reason, cashBack, now) {
@@ -114,26 +148,39 @@ export async function settleBet(pos, side, estimated, now = Date.now()) {
   closeOut(pos, won ? 1 : 0, payout - pos.stake, `resolved ${side.toUpperCase()}${estimated ? " (est. from BTC price)" : ""}`, payout, now);
 }
 
+// Bets being settled right now. Kept out of the saved account: a flag saved while a check was in flight survived the reload and blocked every later check.
+const SETTLING = new Set();
+
 export function tick(feed, env = defaultEnv()) {
   const now = env.now(); let changed = false;
   for (const pos of [...P.positions]) {
     if (pos.kind === "perp") {
       const pnl = pnlOf(feed, pos), pct = (pnl / pos.size) * 100;
       if (pnl <= -0.9 * pos.margin) { closeOut(pos, markOf(feed, pos), -pos.margin - pos.fee, "liquidated", 0, now); changed = true; }
-      else if (pos.tp && pct >= pos.tp) { closePosition(feed, pos.id, "take profit", now); changed = true; }
       else if (pos.sl && pct <= -pos.sl) { closePosition(feed, pos.id, "stop loss", now); changed = true; }
-    } else if (now >= pos.endMs && !pos.settling) {
-      pos.settling = true;
+      else if (pos.trail > 0 && (pos.peak != null || (pos.tp && pct >= pos.tp))) {
+        // A trailing take profit: once the target is reached it follows the best profit and closes on a pull-back.
+        pos.peak = Math.max(pos.peak ?? pct, pct);
+        if (pct <= pos.peak - pos.trail) { closePosition(feed, pos.id, "trailing take profit", now); changed = true; }
+      }
+      else if (pos.tp && pct >= pos.tp) { closePosition(feed, pos.id, "take profit", now); changed = true; }
+    } else if (now >= pos.endMs && !SETTLING.has(pos.id)) {
+      SETTLING.add(pos.id);
       (async () => {
         const side = await fetchResolved(env, pos.slug);
         if (side) return settleBet(pos, side, false, env.now());
-        if (env.now() < pos.endMs + 30000) { pos.settling = false; return; } // give Gamma time to settle
-        const btc = feed.hl.btcMid ?? feed.hl.mids.BTC;
-        if (pos.target && btc) return settleBet(pos, btc >= pos.target ? "up" : "down", true, env.now());
-        pos.settling = false;
-      })().then(() => emit());
+        if (env.now() < pos.endMs + 60000) { SETTLING.delete(pos.id); return; } // give Gamma time to mark it resolved
+        // Gamma has not resolved it: settle from Binance, the window's open against the next window's open (its close).
+        // The target stored with the bet can be missing (the order came before it loaded, or the page was closed), so it is read again.
+        const open = pos.target ?? await fetchTarget(env, pos.endMs - 300000);
+        let close = await fetchTarget(env, pos.endMs);
+        if (close == null && env.now() < pos.endMs + 120000) close = feed.bn.mids.BTC ?? feed.hl.btcMid ?? feed.hl.mids.BTC ?? null;
+        if (open && close) return settleBet(pos, close >= open ? "up" : "down", true, env.now());
+        SETTLING.delete(pos.id);
+      })().catch(() => {}).finally(() => { SETTLING.delete(pos.id); }).then(() => emit());
     }
   }
+  if (checkLimits(feed, now)) changed = true;
   const last = P.curve.at(-1);
   if (!last || now - last.t >= 5000) { P.curve.push({ t: now, e: equity(feed), Polymarket: equity(feed, "Polymarket"), Hyperliquid: equity(feed, "Hyperliquid") }); if (P.curve.length > 3000) P.curve.shift(); changed = true; }
   if (changed) { save(); emit(); }

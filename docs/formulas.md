@@ -63,6 +63,16 @@ are `sma`, `ema`, `rsi`, `highest`, `lowest`, `change`, `shift`,
 `bollinger_lower`, `bollinger_middle`, `bollinger_upper`, `abs`, `min`, `max`,
 `sqrt` — the last four alone for an exit rule.
 
+Signal measures, entry rules only. Each is rewritten at parse time into the functions
+above, so every evaluator reads it unchanged: `macd(series, fast, slow)`,
+`macd_signal(series, fast, slow, signal)`, `macd_hist(...)`, `roc(series, bars)` (percent),
+`atr(period)` and `atr_pct(period)` (a simple average of the true range, in price and
+as a percent of the close), `stoch_k(period)`, `stoch_d(period, smoothing)`,
+`williams_r(period)`, `donchian_upper(period)` and `donchian_lower(period)` (they include
+the current bar: use `shift(donchian_upper(20), 1)` for a breakout), `vwap(period)`,
+`volume_ratio(period)`, `percent_b(series, period, deviations)` and
+`bandwidth(series, period, deviations)`.
+
 The checker reports syntax errors, unknown names, unknown functions, the wrong
 number of arguments, reassigning a field, redefining a name, and a line that is
 not the last but holds the condition. It does **not** type-check: a number where

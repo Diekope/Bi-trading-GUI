@@ -50,6 +50,9 @@ class BinaryParams:
     fee_pct: float = 0.0             # of the stake on a buy and of proceeds on a sell
     tp: float = 0.0                  # exit rule words, in percent of the share price
     sl: float = 0.0
+    # The most one bet may stake, dollars; 0 is no cap. Without a cap a winning run
+    # reinvests without limit and the equity grows past anything a market could fill.
+    max_stake: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -238,6 +241,8 @@ def run_binary(
         quote = cols["up_price"][i] if side == "up" else cols["down_price"][i]
         entry_price = min(0.99, float(quote) + params.half_spread)
         stake = equity * params.stake_pct / 100.0
+        if params.max_stake > 0:
+            stake = min(stake, params.max_stake)
         if stake <= 0 or entry_price <= 0:
             result.window_equity.append(equity)
             continue

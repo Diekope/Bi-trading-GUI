@@ -1,8 +1,10 @@
-import { views, state, draw, normalize, latency, balances, paintAll, engAct, setSField, setRerender, setAutoRun, pan } from "./views.js";
-import { boot } from "./engine.js";
+import { views, state, logSelected, undoRule, openTrade, draw, normalize, latency, balances, paintAll, engAct, setSField, setRerender, setToast, setAutoRun, pan } from "./views.js";
+import { mlAct, mbInput, openArch, pickLiveModel } from "./mlview.js";
+import { runAct, dlAct, settingsAct, liveAct, liveTick, liveDay, autoTick, paperGuard } from "./datactl.js";
+import { boot, heartbeat, E } from "./engine.js";
 import { formulaClick, formulaInput, rulesClick, rulesInput, installDnD } from "./builder.js";
 import { feed, events, onChange, startHL, startPM, startBinance, logEvent, restoreLog, clearLog, detectProxy, endpoints, health } from "./feeds.js";
-import { P, placePM, placeHL, closePosition, resetPaper, tick as paperTick } from "./paper.js";
+import { P, placePM, placeHL, closePosition, resetPaper, tick as paperTick, setDelay, placeLimitHL, cancelLimit } from "./paper.js";
 const I = (d) => `<svg viewBox="0 0 24 24">${d}</svg>`;
 // Rail icons (drawn for this app, 24 px stroke) with a short label under each.
 const rail = [
@@ -35,13 +37,17 @@ function chrome(key) {
   document.body.dataset.venue = state.venue;
   morph($("#rail"), `<div class="vsw">${vs.map(([n, c, t]) => { const ms = t === "pm" ? L.pm : t === "hl" ? L.hl : null; return `<a class="${c} ${state.venue === n ? "on" : ""}" data-set="venue=${n}" title="${n === "Both" ? "Both venues" : `${n} · ${fmt(ms)} delay`}">${t === "pm" || t === "hl" ? `<i class="vlogo ${t}"></i><span class="vlat ${cls(ms)}">${fmt(ms)}</span>` : t}</a>`; }).join("")}</div><hr>${rail.filter((r) => shown(r[0])).map((r) => link(r, key)).join("")}<span class="sp"></span>${tail.map((r) => link(r, key)).join("")}<hr><a class="pw" title="Quit"><svg viewBox="0 0 24 24"><path d="M12 3v9M6.5 6.5a8 8 0 1 0 11 0"/></svg></a>`);
   const extra = v.topExtra ? v.topExtra() : "";
-  morph($("#topbar"), `<b style="font-size:12px">${titles[key]}</b><span class="vtag ${state.venue === "Polymarket" ? "pm" : state.venue === "Hyperliquid" ? "hl" : ""}">${state.venue === "Both" ? "PM + HL" : state.venue}</span><span style="flex:1"></span>${extra}${feedChips()}${balChips()}<span class="modesw"><button class="paper ${state.live ? "" : "on"}" data-set="live=0">PAPER</button><button class="live ${state.live ? "on" : ""}" data-set="live=1">LIVE</button></span>`);
+  morph($("#topbar"), `<b style="font-size:12px">${titles[key]}</b><span class="vtag ${state.venue === "Polymarket" ? "pm" : state.venue === "Hyperliquid" ? "hl" : ""}">${state.venue === "Both" ? "PM + HL" : state.venue}</span><span style="flex:1"></span>${E.offline ? `<span class="down" title="The engine server does not answer: backtests, ML and orders are unavailable until it is back" style="font-size:11px;font-weight:700;letter-spacing:.08em">ENGINE OFFLINE</span>` : ""}${extra}${feedChips()}${balChips()}<span class="modesw"><button class="paper ${state.live ? "" : "on"}" data-set="live=0">PAPER</button><button class="live ${state.live ? "on" : ""}" data-set="live=1">LIVE</button></span>`);
 }
 const usd = (n) => `<span class="${n >= 0 ? "up" : "down"}">${n >= 0 ? "+" : "-"}$${Math.abs(n).toLocaleString("en-US", { maximumFractionDigits: 2, minimumFractionDigits: 2 })}</span>`;
 const money = (n) => `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 function balChips() {
-  const b = balances();
-  return `<a class="bal" href="#portfolio" title="Paper account, marked to the live books"><span class="mode paper">PAPER</span> <b>${money(b.paper)}</b> ${usd(b.paperPnl)} <span class="${b.paperPct >= 0 ? "up" : "down"}">${b.paperPct >= 0 ? "+" : ""}${b.paperPct.toFixed(2)}%</span></a><a class="bal" href="#portfolio" title="Live balance: Hyperliquid account value, read-only. Add an address in Settings."><span class="mode live">LIVE</span> <b>${b.live != null ? money(b.live) : "—"}</b>${b.liveNote === "error" ? ` <span class="down">!</span>` : ""}</a>`;
+  const b = balances(), V1 = state.venue === "Both" ? null : state.venue;
+  if (state.live) {
+    const d = liveDay(V1);
+    return `<a class="bal" href="#portfolio" title="The connected accounts' own balance (keys in the desktop app's Keychain), refreshed every 20 s"><span class="mode live">LIVE</span> <b>${b.live != null ? money(b.live) : "—"}</b>${d != null ? ` ${usd(d)}` : ""}${b.liveNote === "error" ? ` <span class="down">!</span>` : ""}</a>`;
+  }
+  return `<a class="bal" href="#portfolio" title="Paper account, marked to the live books"><span class="mode paper">PAPER</span> <b>${money(b.paper)}</b> ${usd(b.paperPnl)} <span class="${b.paperPct >= 0 ? "up" : "down"}">${b.paperPct >= 0 ? "+" : ""}${b.paperPct.toFixed(2)}%</span></a>`;
 }
 // Patch the DOM in place instead of replacing it: hover, focus, scroll and canvases survive a live repaint
 // (replacing every node each 400 ms is what made the UP/DOWN tiles blink under the pointer).
@@ -111,6 +117,15 @@ function act(a) {
   const f = state.form;
   if (a === "pan-latest") { pan.off = 0; render(); return; }
   if (a.startsWith("eng-") || a.startsWith("run-show-") || a.startsWith("walk-")) { engAct(a, render, toast); return; } // backtests and saves: never an order
+  if (a.startsWith("ml-") || a.startsWith("mb-")) { mlAct(a, render, toast); return; } // training, models, the model builder: never an order
+  if (a.startsWith("run-")) { runAct(a, render, toast); return; }
+  if (a.startsWith("dl-")) { dlAct(a, render, toast); return; }
+  if (a === "set-trading" || a.startsWith("set-") || a.startsWith("key-") || a.startsWith("acct-")) { settingsAct(a, render, toast); return; }
+  if (a.startsWith("cancel-")) { if (cancelLimit(Number(a.slice(7)))) { toast("Limit order cancelled."); render(); } return; }
+  if (a.startsWith("trade-")) { openTrade(Number(a.slice(6))); return; }
+  if (a === "f-undo") { if (undoRule()) render(); return; }
+  if (a === "log-copy") { const r = logSelected(); if (r) { const text = `${r.time}  ${r.level}  ${r.source}  ${r.origin}  ${r.event}${r.latency != null ? "  " + r.latency + " ms" : ""}  ${r.message}`; (navigator.clipboard?.writeText(text) ?? Promise.reject()).then(() => toast("Copied."), () => toast("The browser refused the clipboard.", true)); } return; }
+  if (a === "log-live") { const r = logSelected(); if (r) { if (r.source === "Polymarket" || r.source === "Hyperliquid") state.venue = r.source; location.hash = "#live"; render(); } return; }
   if (a === "log-pause") { state.logPaused = !state.logPaused; state.logFrozen = state.logPaused ? [...events] : null; render(); return; }
   if (a === "log-clear") { clearLog(); state.logFrozen = state.logPaused ? [] : null; state.logSel = -1; toast("Logs cleared."); render(); return; }
   if (a === "log-export") {
@@ -124,20 +139,31 @@ function act(a) {
   if (a === "pm-connect") { const addr = (f.pmAddr ?? feed.pm.account?.address ?? "").trim(); pmHandle.setAddress(addr).then((r) => { if (r.ok) { try { localStorage.setItem(PM_ADDR_KEY, addr); } catch { /* storage blocked */ } } toast(r.ok ? "Polymarket positions value connected (read-only)." : r.error, !r.ok); render(); }); toast("Checking the address…"); return; }
   if (a === "pm-disconnect") { pmHandle.setAddress(""); try { localStorage.removeItem(PM_ADDR_KEY); } catch { /* storage blocked */ } state.form.pmAddr = ""; toast("Polymarket wallet disconnected."); render(); return; }
   if (a === "hl-disconnect") { hlHandle.setAddress(""); try { localStorage.removeItem(ADDR_KEY); } catch { /* storage blocked */ } state.form.hlAddr = ""; toast("Live balance disconnected."); render(); return; }
-  if (state.live && !a.startsWith("close-")) { toast("Live trading is not available in this sandbox. Switch to PAPER to place orders.", true); return; }
+  // LIVE mode: real orders through live_api.py, behind the desktop app's guards (armed, connected, confirmed).
+  if (a === "live-close" || (state.live && (a.startsWith("pm-") || a.startsWith("hl-")))) { liveAct(a, render, toast); return; }
+  if (state.live && !a.startsWith("close-")) return;
   // Paper orders wait out a round trip, then fill against the book as it is then.
-  const delay = Math.max(0, Number(f.paperDelay ?? 400) || 0);
+  const venueMs = a.startsWith("pm-") ? feed.pm.latency : a.startsWith("hl-") ? feed.hl.latency : null;
+  const delay = state.paperMeasured && venueMs != null ? Math.round(venueMs) : Math.max(0, Number(f.paperDelay ?? 400) || 0);
   if (!state.live && delay > 0 && (a.startsWith("pm-") || a.startsWith("hl-")) && !act.waiting) {
-    toast(`Order sent: fills in ${delay} ms (paper delay, Settings).`);
-    setTimeout(() => { act.waiting = true; try { act(a); } finally { act.waiting = false; } }, delay);
+    toast(`Order sent: fills in ${delay} ms (${state.paperMeasured && venueMs != null ? "measured latency" : "paper delay, Settings"}).`);
+    setTimeout(() => { act.waiting = true; setDelay(delay); try { act(a); } finally { act.waiting = false; } }, delay);
     return;
   }
   let r;
-  if (a.startsWith("pm-")) r = placePM(feed, a.slice(3), Number(f.pmStake ?? 20));
-  else if (a.startsWith("hl-")) r = placeHL(feed, { coin: feed.hl.coin, side: a.slice(3), margin: Number(f.hlSize ?? 100), lev: Number(f.hlLev ?? 5), tp: Number(f.hlTp ?? 2) || 0, sl: Number(f.hlSl ?? 1) || 0 });
+  const gv = a.startsWith("pm-") ? "Polymarket" : a.startsWith("hl-") ? "Hyperliquid" : null;
+  const guard = gv ? paperGuard(gv, Number(gv === "Polymarket" ? f.pmStake ?? 20 : f.hlSize ?? 100)) : null;
+  if (guard?.error) { logEvent("warn", gv, "Manual", "REJECT", guard.error); toast(guard.error, true); return; }
+  if (guard && guard.stake !== Number(gv === "Polymarket" ? f.pmStake ?? 20 : f.hlSize ?? 100)) toast(`Stake cut to the Max stake: $${guard.stake}.`);
+  if (a.startsWith("pm-")) r = placePM(feed, a.slice(3), guard.stake);
+  else if (a.startsWith("hl-")) {
+    const spec = { coin: feed.hl.coin, side: a.slice(3), margin: guard.stake, lev: Number(f.hlLev ?? 5), tp: Number(f.hlTp ?? 2) || 0, sl: Number(f.hlSl ?? 1) || 0, trail: Number(f.hlTrail) || 0 };
+    const limit = Number(f.hlLimit) || 0;
+    r = limit > 0 ? placeLimitHL(feed, spec, limit) : placeHL(feed, spec);
+  }
   else if (a.startsWith("close-")) r = closePosition(feed, Number(a.slice(6)));
   if (!r) return;
-  if (!r.ok) { logEvent("warn", a.startsWith("pm-") ? "Polymarket" : "Hyperliquid", "Manual", "REJECT", r.error); toast(r.error, true); } else toast(a.startsWith("close-") ? "Position closed." : "Paper order filled.");
+  if (!r.ok) { logEvent("warn", a.startsWith("pm-") ? "Polymarket" : "Hyperliquid", "Manual", "REJECT", r.error); toast(r.error, true); } else toast(a.startsWith("close-") ? "Position closed." : r.pending ? "Limit order resting: it fills when the book reaches its price." : "Paper order filled.");
   render();
 }
 document.addEventListener("click", (e) => {
@@ -146,10 +172,16 @@ document.addEventListener("click", (e) => {
   const s = e.target.closest("[data-set]"); if (!s) return;
   const [k, ...v] = s.dataset.set.split("="), val = v.join("="); state[k] = val !== "" && !isNaN(val) ? Number(val) : val; render();
 });
-document.addEventListener("change", (e) => { const f = e.target.dataset.flip; if (f) { state[f] = e.target.checked; render(); } const k = e.target.dataset.pick; if (k) { state[k] = Number(e.target.value); render(); } const ks = e.target.dataset.pickstr; if (ks) { state[ks] = e.target.value; state.logSel = -1; render(); } });
+document.addEventListener("change", (e) => {
+  const dd = e.target.dataset;
+  if (dd.pickarch !== undefined) { openArch(e.target.value); render(); return; }
+  if (dd.pickstr === "liveModel") { pickLiveModel(e.target.value); render(); return; }
+  if (mbInput(e.target)) { render(); return; }
+  const f = e.target.dataset.flip; if (f) { state[f] = e.target.checked; render(); } const k = e.target.dataset.pick; if (k) { state[k] = Number(e.target.value); render(); } const ks = e.target.dataset.pickstr; if (ks) { state[ks] = e.target.value; state.logSel = -1; render(); } });
 document.addEventListener("input", (e) => {
   lastInput = Date.now(); const d = e.target.dataset || {};
-  if (d.bind) { state.form[d.bind] = e.target.value; if (d.bind === "logQ") render(); }
+  if (d.bind) { state.form[d.bind] = e.target.value; if (d.bind === "logQ" || d.bind.startsWith("ml") || d.bind.startsWith("tr_") || d.bind.startsWith("bt_") || d.bind.startsWith("gen_") || d.bind === "wfFolds") render(); }
+  if (mbInput(e.target)) render();
   if (d.sfield) setSField(d.sfield, e.target.value); // the builder edits the selected strategy; checks re-render when they land
   if (location.hash === "#builder" && (formulaInput(e.target) || rulesInput(e.target))) render();
 });
@@ -163,6 +195,7 @@ function fitScale() {
 fitScale();
 addEventListener("hashchange", render); addEventListener("resize", () => { fitScale(); draw(); });
 addEventListener("keydown", (e) => {
+  if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === "z" && location.hash === "#builder" && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName) && ["Formula", "Rules"].includes(state.mode)) { e.preventDefault(); if (undoRule()) render(); return; }
   if ((e.metaKey || e.ctrlKey) && /^[1-8]$/.test(e.key)) { e.preventDefault(); const k = keys()[e.key - 1]; if (k) location.hash = k; }
   if (e.altKey && ["1", "2", "3"].includes(e.key)) { state.venue = ["Polymarket", "Hyperliquid", "Both"][e.key - 1]; render(); }
 });
@@ -175,12 +208,14 @@ onChange(schedule);
   try { const saved = localStorage.getItem(ADDR_KEY); if (saved) hlHandle.setAddress(saved); const p = localStorage.getItem(PM_ADDR_KEY); if (p) pmHandle.setAddress(p); } catch { /* storage blocked */ }
   render();
 })();
-setInterval(() => { paperTick(feed); schedule(); }, 1000);
+setInterval(() => { paperTick(feed); liveTick(); autoTick(); schedule(); }, 1000);
 render();
 setRerender(render);
+setToast(toast);
 installDnD(render);
 setAutoRun(() => engAct("eng-run", render, (msg, err) => { if (err) toast(msg, err); }));
 boot(render);
+heartbeat(render, (m, bad) => toast(m, bad));
 // Live candles: drag to move through time, scroll to zoom (around the pointer), double-click for the latest.
 const plotW = (cv) => cv.getBoundingClientRect().width - 64; // the price axis takes 64 px on the right
 document.addEventListener("mousedown", (e) => {

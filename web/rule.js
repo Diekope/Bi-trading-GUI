@@ -1,7 +1,10 @@
 // A rule as the engine reads it (src/bi_trading/engine/formula.py): `name = expr` lines, then one condition.
 // The text is the one source of truth; Formula (blocks) and Rules (rows) are views of it that write it back.
 
-export const FUNCS = { abs: 1, sqrt: 1, log: 1, min: 2, max: 2, sma: 2, ema: 2, rsi: 2, highest: 2, lowest: 2, stdev: 2, zscore: 2, change: 2, shift: 2, bollinger_lower: 3, bollinger_middle: 3, bollinger_upper: 3 };
+export const FUNCS = { abs: 1, sqrt: 1, log: 1, min: 2, max: 2, sma: 2, ema: 2, rsi: 2, highest: 2, lowest: 2, stdev: 2, zscore: 2, change: 2, shift: 2, bollinger_lower: 3, bollinger_middle: 3, bollinger_upper: 3,
+  macd: 3, macd_signal: 4, macd_hist: 4, roc: 2, atr: 1, atr_pct: 1, stoch_k: 1, stoch_d: 2, williams_r: 1, donchian_upper: 1, donchian_lower: 1, vwap: 1, volume_ratio: 1, percent_b: 3, bandwidth: 3 };
+// What a block drops for the functions whose arguments are not "close, 20": the usual settings of each.
+const ARGS = { macd: ["close", "12", "26"], macd_signal: ["close", "12", "26", "9"], macd_hist: ["close", "12", "26", "9"], roc: ["close", "10"], atr: ["14"], atr_pct: ["14"], stoch_k: ["14"], stoch_d: ["14", "3"], williams_r: ["14"], donchian_upper: ["20"], donchian_lower: ["20"], vwap: ["20"], volume_ratio: ["20"], percent_b: ["close", "20", "2"], bandwidth: ["close", "20", "2"] };
 export const EXIT_FUNCS = ["abs", "sqrt", "min", "max"];
 export const OPS = ["<", "<=", ">", ">=", "==", "!="];
 export const PM_WORDS = ["up_price", "down_price", "minute", "seconds_left"];
@@ -54,6 +57,7 @@ export function kind(tok, vars = []) {
 export function insertion(word) {
   const n = FUNCS[word];
   if (!n) return [word];
+  if (ARGS[word]) return [word, "(", ...ARGS[word].flatMap((a, i) => (i ? [",", a] : [a])), ")"];
   return n === 1 ? [word, "(", "close", ")"] : n === 2 ? [word, "(", "close", ",", "20", ")"] : [word, "(", "close", ",", "20", ",", "2", ")"];
 }
 
@@ -111,6 +115,11 @@ const SAY_FN = {
   stdev: ([x, n]) => `the ${n}-bar deviation of ${x}`, zscore: ([x, n]) => `the ${n}-bar z-score of ${x}`, change: ([x, n]) => `the change in ${x.replace(/^the /, "")} over ${n} bars`,
   shift: ([x, n]) => `${x} ${n} bars ago`, abs: ([x]) => `the size of ${x}`, sqrt: ([x]) => `the square root of ${x}`, log: ([x]) => `the log of ${x}`,
   min: ([a, b]) => `the smaller of ${a} and ${b}`, max: ([a, b]) => `the larger of ${a} and ${b}`,
+  macd: ([x, f, s]) => `the MACD of ${x} (${f}, ${s})`, macd_signal: ([x, f, s, g]) => `the MACD signal line of ${x} (${f}, ${s}, ${g})`, macd_hist: ([x, f, s, g]) => `the MACD histogram of ${x} (${f}, ${s}, ${g})`,
+  roc: ([x, n]) => `the ${n}-bar rate of change of ${x} (%)`, atr: ([n]) => `the ${n}-bar average true range`, atr_pct: ([n]) => `the ${n}-bar average true range, in % of the close`,
+  stoch_k: ([n]) => `the ${n}-bar stochastic %K`, stoch_d: ([n, s]) => `the ${n}-bar stochastic %D (smoothed over ${s})`, williams_r: ([n]) => `the ${n}-bar Williams %R`,
+  donchian_upper: ([n]) => `the highest high of the last ${n} bars`, donchian_lower: ([n]) => `the lowest low of the last ${n} bars`, vwap: ([n]) => `the ${n}-bar volume-weighted price`,
+  volume_ratio: ([n]) => `the volume against its ${n}-bar average`, percent_b: ([x, n, d]) => `where ${x} sits in its Bollinger bands (${n} bars, ${d}σ)`, bandwidth: ([x, n, d]) => `the Bollinger band width of ${x} (${n} bars, ${d}σ, %)`,
   bollinger_lower: ([x, n, d]) => `the lower Bollinger band of ${x} (${n} bars, ${d}σ)`, bollinger_middle: ([x, n, d]) => `the middle Bollinger band of ${x} (${n} bars, ${d}σ)`, bollinger_upper: ([x, n, d]) => `the upper Bollinger band of ${x} (${n} bars, ${d}σ)`,
 };
 const tag = (k, t, html) => (html ? `<span class="nl-${k}">${t}</span>` : t);
