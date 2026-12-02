@@ -176,3 +176,19 @@ table.nowrap td, table.nowrap th { white-space: nowrap; }
 .minisel { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 4px 0 9px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel-alt); font: 11px var(--ui); color: var(--muted); }
 .minisel select { border: 0; background: transparent; color: var(--text); font: 600 11px var(--ui); padding: 0 2px; height: 26px; width: auto; max-width: 130px; }
 .schema-panel { width: 100%; flex: 1; min-height: 0; } .schema code { background: var(--bg); padding: 1px 5px; border-radius: 4px; font-size: 11px; }
+
+/* the open positions and the armed strategy, in the top bar */
+.openstrip { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; text-decoration: none; color: inherit; }
+.oschip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px 3px 4px; border: 1px solid var(--border); border-radius: 999px; background: var(--well); font: 11px var(--mono); white-space: nowrap; }
+.oschip i { font: 700 9px var(--mono); font-style: normal; letter-spacing: .06em; padding: 2px 6px; border-radius: 999px; background: var(--border); color: var(--muted); }
+.oschip.long { border-color: color-mix(in srgb, var(--up) 40%, var(--border)); } .oschip.long i { background: color-mix(in srgb, var(--up) 22%, transparent); color: var(--up); }
+.oschip.short { border-color: color-mix(in srgb, var(--down) 40%, var(--border)); } .oschip.short i { background: color-mix(in srgb, var(--down) 22%, transparent); color: var(--down); }
+.oschip b { font-weight: 600; } .oschip em { font-style: normal; font-weight: 700; }
+.osmore, .osnone { font: 11px var(--mono); color: var(--muted); padding: 0 4px; }
+.autobadge { display: inline-flex; align-items: center; gap: 7px; padding: 3px 11px 3px 9px; border-radius: 999px; background: color-mix(in srgb, var(--accent) 16%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); color: var(--accent); font: 700 10px var(--mono); letter-spacing: .08em; white-space: nowrap; }
+.autobadge b { font-weight: 600; letter-spacing: 0; color: var(--text); }
+.autobadge i { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 60%, transparent); animation: autopulse 1.8s ease-out infinite; }
+@keyframes autopulse { 70% { box-shadow: 0 0 0 7px transparent; } 100% { box-shadow: 0 0 0 0 transparent; } }
+@media (prefers-reduced-motion: reduce) { .autobadge i { animation: none; } }
+.savechip { font: 10px var(--mono); padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); white-space: nowrap; }
+.savechip.ok { color: var(--muted); } .savechip.bad { color: var(--down); border-color: var(--down); font-weight: 700; letter-spacing: .06em; }

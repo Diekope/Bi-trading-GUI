@@ -1,10 +1,12 @@
-import { views, state, logSelected, undoRule, openTrade, draw, normalize, latency, balances, paintAll, engAct, setSField, setRerender, setToast, setAutoRun, pan } from "./views.js";
+import { views, state, attrName, logSelected, undoRule, openTrade, draw, normalize, latency, balances, paintAll, engAct, setSField, setRerender, setToast, setAutoRun, pan } from "./views.js";
 import { mlAct, mbInput, openArch, pickLiveModel } from "./mlview.js";
-import { runAct, dlAct, pdAct, settingsAct, liveAct, liveTick, liveDay, autoTick, paperGuard } from "./datactl.js";
+import { runAct, dlAct, pdAct, pdAuto, pmStake, settingsAct, liveAct, liveTick, liveDay, autoTick, autoStrategy, paperGuard } from "./datactl.js";
 import { boot, heartbeat, E } from "./engine.js";
 import { formulaClick, formulaInput, rulesClick, rulesInput, installDnD } from "./builder.js";
-import { feed, events, onChange, startHL, startPM, startBinance, logEvent, restoreLog, clearLog, detectProxy, endpoints, health } from "./feeds.js";
-import { P, placePM, placeHL, closePosition, resetPaper, tick as paperTick, setDelay, placeLimitHL, cancelLimit } from "./paper.js";
+import { mergeLog, feed, events, onChange, startHL, startPM, startBinance, logEvent, restoreLog, clearLog, detectProxy, endpoints, health } from "./feeds.js";
+import { push, pull, status as saveStatus, flushOnHide } from "./persist.js";
+import { P, adopt, save as savePaper, placePM, placeHL, closePosition, discardPosition, discardClosed, markOf, pnlOf, resetPaper, tick as paperTick, setDelay, placeLimitHL, cancelLimit } from "./paper.js";
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 const I = (d) => `<svg viewBox="0 0 24 24">${d}</svg>`;
 // Rail icons (drawn for this app, 24 px stroke) with a short label under each.
 const rail = [
@@ -36,8 +38,34 @@ function chrome(key) {
   document.body.classList.toggle("live-mode", !!state.live);
   document.body.dataset.venue = state.venue;
   morph($("#rail"), `<div class="vsw">${vs.map(([n, c, t]) => { const ms = t === "pm" ? L.pm : t === "hl" ? L.hl : null; return `<a class="${c} ${state.venue === n ? "on" : ""}" data-set="venue=${n}" title="${n === "Both" ? "Both venues" : `${n} · ${fmt(ms)} delay`}">${t === "pm" || t === "hl" ? `<i class="vlogo ${t}"></i><span class="vlat ${cls(ms)}">${fmt(ms)}</span>` : t}</a>`; }).join("")}</div><hr>${rail.filter((r) => shown(r[0])).map((r) => link(r, key)).join("")}<span class="sp"></span>${tail.map((r) => link(r, key)).join("")}<hr><a class="pw" title="Quit"><svg viewBox="0 0 24 24"><path d="M12 3v9M6.5 6.5a8 8 0 1 0 11 0"/></svg></a>`);
-  const extra = v.topExtra ? v.topExtra() : "";
+  const extra = (v.topExtra ? v.topExtra() : "") + openStrip() + saveChip();
   morph($("#topbar"), `<b style="font-size:12px">${titles[key]}</b><span class="vtag ${state.venue === "Polymarket" ? "pm" : state.venue === "Hyperliquid" ? "hl" : ""}">${state.venue === "Both" ? "PM + HL" : state.venue}</span><span style="flex:1"></span>${E.offline ? `<span class="down" title="The engine server does not answer: backtests, ML and orders are unavailable until it is back" style="font-size:11px;font-weight:700;letter-spacing:.08em">ENGINE OFFLINE</span>` : ""}${extra}${feedChips()}${balChips()}<span class="modesw"><button class="paper ${state.live ? "" : "on"}" data-set="live=0">PAPER</button><button class="live ${state.live ? "on" : ""}" data-set="live=1">LIVE</button></span>`);
+}
+// At start the server's copies of the paper account and the log are reconciled with this browser's, and this browser's
+// are sent at once: whatever is on screen is on disk from the first seconds.
+async function syncPersisted() {
+  saveStatus.onChange = () => schedule();
+  flushOnHide();
+  const sp = await pull("paper");
+  if (sp?.cash && Array.isArray(sp.positions) && (sp._ts || 0) > (P._ts || 0)) { adopt(sp); toast("Paper account restored from the copy on disk."); }
+  push("paper", () => P, 0);
+  mergeLog(await pull("log")); push("log", () => events, 0);
+  render();
+}
+function saveChip() {
+  if (saveStatus.ok === null) return "";
+  const t = saveStatus.at ? new Date(saveStatus.at).toTimeString().slice(0, 5) : "";
+  return saveStatus.ok ? `<span class="savechip ok" title="The paper account and the log are also kept on disk, last written ${t}">saved ${t}</span>` : `<span class="savechip bad" title="${esc(saveStatus.err || "not written")}: the browser copy is all there is">NOT SAVED</span>`;
+}
+// Open positions and the armed strategy, on every screen: paper bets run in the background while another page is open.
+function openStrip() {
+  const live = !!state.live, V1 = state.venue === "Both" ? null : state.venue, auto = autoStrategy();
+  const rows = live
+    ? (feed.hl.account?.positions || []).filter(() => !V1 || V1 === "Hyperliquid").map((p) => ({ v: "HL", cls: p.size > 0 ? "long" : "short", t: `${p.coin} ${p.size > 0 ? "Long" : "Short"}`, pnl: p.pnl }))
+    : P.positions.filter((p) => !V1 || p.venue === V1).map((p) => ({ v: p.venue === "Polymarket" ? "PM" : "HL", cls: (p.side === "UP" || p.side === "Long") ? "long" : "short", t: p.kind === "bet" ? `${p.side} $${p.stake.toFixed(0)}` : `${p.coin} ${p.side}`, pnl: pnlOf(feed, p) }));
+  const chip = (r) => `<span class="oschip ${r.cls}"><i>${r.v}</i><b>${r.t}</b><em class="${r.pnl >= 0 ? "up" : "down"}">${r.pnl >= 0 ? "+" : "-"}$${Math.abs(r.pnl).toFixed(2)}</em></span>`;
+  if (!rows.length && !auto) return "";
+  return `<a href="#portfolio" class="openstrip" title="Open ${live ? "live" : "paper"} positions${auto ? `; ${auto} is armed and keeps betting on every screen` : ""}">${auto ? `<span class="autobadge"><i></i>AUTO<b>${esc(auto)}</b></span>` : ""}${rows.length ? `${rows.slice(0, 3).map(chip).join("")}${rows.length > 3 ? `<span class="osmore">+${rows.length - 3}</span>` : ""}` : `<span class="osnone">no open position</span>`}</a>`;
 }
 const usd = (n) => `<span class="${n >= 0 ? "up" : "down"}">${n >= 0 ? "+" : "-"}$${Math.abs(n).toLocaleString("en-US", { maximumFractionDigits: 2, minimumFractionDigits: 2 })}</span>`;
 const money = (n) => `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -135,6 +163,8 @@ function act(a) {
     const a2 = document.createElement("a"); a2.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" })); a2.download = `bi-trading-logs-${new Date().toISOString().slice(0, 19).replace(/:/g, "-")}.csv`; a2.click(); URL.revokeObjectURL(a2.href);
     return;
   }
+  if (a.startsWith("discard-") || a.startsWith("erase-")) { const id = Number(a.slice(a.indexOf("-") + 1)), open = a.startsWith("discard-"); if (!confirm(open ? "Discard this open paper position? The money goes back, no PnL is kept." : "Erase this closed trade from the history? Its PnL is taken out of the account.")) return; const r = open ? discardPosition(id) : discardClosed(id); if (r.ok) { toast(open ? "Position discarded." : "Trade erased."); render(); } else toast(r.error, true); return; }
+  if (a === "retag-untagged") { const who = attrName(); let n = 0; for (const h of P.history) if (h.kind === "bet" && h.venue === "Polymarket" && !h.strat && who) { h.strat = who; n++; } savePaper(); toast(`${n} bets now count as ${who}.`); render(); return; }
   if (a === "reset-paper") { resetPaper(); toast("Paper account reset."); return; }
   if (a === "hl-connect") { const addr = (f.hlAddr ?? feed.hl.account?.address ?? "").trim(); hlHandle.setAddress(addr).then((r) => { if (r.ok) { try { localStorage.setItem(ADDR_KEY, addr); } catch { /* storage blocked */ } } toast(r.ok ? "Live balance connected (read-only)." : r.error, !r.ok); render(); }); toast("Checking the address…"); return; }
   if (a === "pm-connect") { const addr = (f.pmAddr ?? feed.pm.account?.address ?? "").trim(); pmHandle.setAddress(addr).then((r) => { if (r.ok) { try { localStorage.setItem(PM_ADDR_KEY, addr); } catch { /* storage blocked */ } } toast(r.ok ? "Polymarket positions value connected (read-only)." : r.error, !r.ok); render(); }); toast("Checking the address…"); return; }
@@ -154,10 +184,11 @@ function act(a) {
   }
   let r;
   const gv = a.startsWith("pm-") ? "Polymarket" : a.startsWith("hl-") ? "Hyperliquid" : null;
-  const guard = gv ? paperGuard(gv, Number(gv === "Polymarket" ? f.pmStake ?? 20 : f.hlSize ?? 100)) : null;
+  const asked = gv ? (gv === "Polymarket" ? pmStake() : Number(f.hlSize ?? 100)) : 0;
+  const guard = gv ? paperGuard(gv, asked) : null;
   if (guard?.error) { logEvent("warn", gv, "Manual", "REJECT", guard.error); toast(guard.error, true); return; }
-  if (guard && guard.stake !== Number(gv === "Polymarket" ? f.pmStake ?? 20 : f.hlSize ?? 100)) toast(`Stake cut to the Max stake: $${guard.stake}.`);
-  if (a.startsWith("pm-")) r = placePM(feed, a.slice(3), guard.stake);
+  if (guard && guard.stake !== asked) toast(`Stake cut to the Max stake: $${guard.stake}.`);
+  if (a.startsWith("pm-")) { r = placePM(feed, a.slice(3), guard.stake); if (r.ok && attrName()) { r.pos.strat = attrName(); savePaper(); } }
   else if (a.startsWith("hl-")) {
     const spec = { coin: feed.hl.coin, side: a.slice(3), margin: guard.stake, lev: Number(f.hlLev ?? 5), tp: Number(f.hlTp ?? 2) || 0, sl: Number(f.hlSl ?? 1) || 0, trail: Number(f.hlTrail) || 0 };
     const limit = Number(f.hlLimit) || 0;
@@ -206,10 +237,12 @@ onChange(schedule);
 (async () => {
   const proxied = await detectProxy();
   logEvent("info", "System", "—", "FEED", proxied ? "Using the local relay (serve.py) for REST and the Polymarket socket" : "Calling the venues directly from the browser (run web/serve.py if Polymarket stays on demo data)");
+  syncPersisted();
   hlHandle = startHL(); pmHandle = startPM(); bnHandle = startBinance(); if (state.venue === "Polymarket") bnHandle.setInterval(state.tf);
   try { const saved = localStorage.getItem(ADDR_KEY); if (saved) hlHandle.setAddress(saved); const p = localStorage.getItem(PM_ADDR_KEY); if (p) pmHandle.setAddress(p); } catch { /* storage blocked */ }
   render();
 })();
+setTimeout(pdAuto, 3000); setInterval(pdAuto, 600000);
 setInterval(() => { paperTick(feed); liveTick(); autoTick(); schedule(); }, 1000);
 render();
 setRerender(render);

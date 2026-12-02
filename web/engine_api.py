@@ -306,7 +306,7 @@ def run_polymarket(body: dict) -> dict:
 
     def figures(r) -> dict:
         return {"bets": len(r.trades), "winRate": r.win_rate, "roi": r.roi, "pnl": r.pnl,
-                "final": r.final_equity, "maxDD": r.max_drawdown}
+                "final": r.final_equity, "maxDD": r.max_drawdown, "staked": sum(t.stake for t in r.trades)}
 
     reasons: dict[str, int] = {}
     for t in result.trades:
@@ -499,7 +499,7 @@ def _pm_snapshot(p: dict, body: dict) -> dict:
     return {
         "pm": True, "index": n, "total": r.windows, "done": p["done"], **meta,
         "stats": {"bets": len(trades), "markets": n, "winRate": sum(t.won for t in trades) / len(trades) if trades else 0.0,
-                  "roi": pnl / staked if staked else 0.0, "pnl": pnl, "equity": eq[-1], "maxDD": dd,
+                  "roi": pnl / staked if staked else 0.0, "pnl": pnl, "staked": staked, "equity": eq[-1], "maxDD": dd,
                   "early": sum(1 for t in trades if t.exit_minute < binary.STEPS),
                   "realEntries": sum(t.real_price for t in trades), "estimated": sum(t.estimated_outcome for t in trades),
                   # How well the share price called the outcome: the mean squared gap between the price paid for a side and
@@ -649,7 +649,7 @@ ROUTES = {
 
 
 # The ML builder, saved runs, the candle download and live orders live in their own modules.
-for _name in ("ml_api", "data_api", "live_api", "settings_api", "analysis_api"):
+for _name in ("ml_api", "data_api", "live_api", "settings_api", "analysis_api", "persist_api"):
     try:
         ROUTES.update(__import__(_name).ROUTES)
     except Exception as _exc:  # the engine still serves; the missing routes answer 404 and the page says so

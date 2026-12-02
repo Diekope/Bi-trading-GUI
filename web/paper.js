@@ -1,5 +1,6 @@
 // Paper trading against the live books. Nothing here ever talks to a venue's trading API.
 import { logEvent, fetchResolved, fetchTarget, defaultEnv, emit } from "./feeds.js";
+import { push } from "./persist.js";
 
 const KEY = "bi-trading-sandbox-paper-v1";
 export const FEE = 0.0006; // 0.06 %, the Backtest default fee. Applied per side on Hyperliquid; Polymarket bets carry none.
@@ -10,7 +11,27 @@ export const P = load();
 for (const p of P.positions) delete p.settling;
 let lastDelay = null;   // the fill delay the order just waited, logged as its latency
 export const setDelay = (ms) => { lastDelay = ms; };
-export const save = () => { try { store()?.setItem(KEY, JSON.stringify(P)); } catch { /* storage blocked */ } };
+export const save = () => { P._ts = Date.now(); try { store()?.setItem(KEY, JSON.stringify(P)); } catch { /* storage blocked */ } push("paper", () => P); };
+// Take the copy the server holds when it is newer than this browser's (another browser, or storage that was cleared).
+export function adopt(saved) { for (const k of Object.keys(P)) delete P[k]; Object.assign(P, saved); for (const p of P.positions) delete p.settling; try { store()?.setItem(KEY, JSON.stringify(P)); } catch { /* storage blocked */ } }
+// Erase a paper trade as if it never happened (a phantom fill must not bias the figures): an open position gives its
+// money back; a closed one leaves the history and the cash goes back to what it was before the trade.
+export function discardPosition(id) {
+  const pos = P.positions.find((p) => p.id === id);
+  if (!pos) return { ok: false, error: "Position not found." };
+  P.positions = P.positions.filter((p) => p.id !== id);
+  P.cash[pos.venue] += pos.kind === "bet" ? pos.stake : pos.margin + (pos.fee || 0);
+  save(); logEvent("info", pos.venue, "Manual", "DISCARD", `PAPER ${pos.market || pos.coin} ${pos.side} discarded (no PnL kept)`);
+  return { ok: true };
+}
+export function discardClosed(id) {
+  const h = P.history.find((x) => x.id === id);
+  if (!h) return { ok: false, error: "Trade not found." };
+  P.history = P.history.filter((x) => x.id !== id);
+  P.cash[h.venue] -= h.pnl;
+  save(); logEvent("info", h.venue, "Manual", "DISCARD", `PAPER ${h.market || h.coin} ${h.side} erased from the history (${h.pnl >= 0 ? "+" : "-"}$${Math.abs(h.pnl).toFixed(2)} taken out)`);
+  return { ok: true };
+}
 export function resetPaper() { Object.assign(P, fresh()); save(); logEvent("info", "System", "Manual", "PAPER", "Paper account reset"); }
 
 // -- marks ------------------------------------------------------------------------
@@ -19,7 +40,10 @@ const tokenBook = (feed, token) => feed.pm.books[token];
 const outcomeOf = (feed, pos) => feed.pm.market?.slug === pos.slug ? feed.pm.market.outcomes.find((o) => o.token === pos.token) : null;
 export function markOf(feed, pos) {
   if (pos.kind === "bet") {
-    const b = tokenBook(feed, pos.token)?.bids[0]?.price;
+    const book = tokenBook(feed, pos.token);
+    let b = book?.bids[0]?.price;
+    const a = book?.asks[0]?.price;
+    if (b != null && a != null && b > a) b = a;   // a crossed book has a stale level (often a 50c bid left from the market's start): never value above the ask
     return b ?? outcomeOf(feed, pos)?.price ?? pos.entry;
   }
   const S = feed.hl, book = S.book?.coin === pos.coin ? S.book : null;
@@ -62,8 +86,13 @@ export function placePM(feed, side, stake, now = Date.now()) {
   if (!m.acceptingOrders || now >= m.endMs - 3000) return { ok: false, error: "This market is closed to orders; wait for the next window." };
   const o = m.outcomes.find((x) => x.name.toLowerCase() === side.toLowerCase()) ?? m.outcomes[side === "UP" ? 0 : 1];
   const asks = tokenBook(feed, o.token)?.asks ?? [];
+  const top = tokenBook(feed, o.token), bid0 = top?.bids[0]?.price, ask0 = asks[0]?.price;
+  if (bid0 != null && ask0 != null && ask0 < bid0 - 1e-9) return { ok: false, error: `The order book looks stale (best ask ${(ask0 * 100).toFixed(1)}c is below best bid ${(bid0 * 100).toFixed(1)}c): not filled. It refreshes on the next update.` };
   let shares = asks.length ? walkShares(asks, stake) : o.price > 0 ? stake / o.price : null;
   if (!shares) return { ok: false, error: "Not enough depth on the ask side for that stake." };
+  // A fill far below the market's own price is a phantom (a level of the local book that no longer exists), not a bargain.
+  const fillAt = stake / shares;
+  if (o.price > 0.05 && fillAt < o.price * 0.5) return { ok: false, error: `Fill at ${(fillAt * 100).toFixed(1)}c against a market price of ${(o.price * 100).toFixed(1)}c: the book looks stale, not filled.` };
   const pos = { id: P.seq++, venue: "Polymarket", kind: "bet", market: "BTC 5m", slug: m.slug, side, token: o.token, shares, entry: stake / shares, stake, endMs: m.endMs, target: S.target, openedAt: now };
   P.cash.Polymarket -= stake; P.positions.push(pos); save();
   logEvent("info", "Polymarket", "Manual", "ORDER", `PAPER ${side} $${stake} @ ${(pos.entry * 100).toFixed(1)}¢ (${shares.toFixed(2)} sh)`, now, lastDelay);

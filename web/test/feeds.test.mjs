@@ -228,3 +228,51 @@ test("paper: a position saved with a stale settling flag still settles", async (
   P.tick(feed, e); await wait(60);
   assert.equal(P.P.positions.some((p) => p.id === 7), false);
 });
+
+test("a stale ask below the venue's best ask is dropped, and a crossed book refuses a paper fill", async () => {
+  const { applyChange, parseChanges } = await import("../feeds.js");
+  const book = { token: "T", bids: [{ price: 0.49, size: 50 }], asks: [{ price: 0.089, size: 500 }, { price: 0.5, size: 80 }], ts: 1 };
+  const [ch] = parseChanges({ timestamp: 2, price_changes: [{ asset_id: "T", price: "0.51", size: "20", side: "SELL", best_bid: "0.49", best_ask: "0.5" }] });
+  const next = applyChange(book, ch);
+  assert.deepEqual(next.asks.map((x) => x.price), [0.5, 0.51]);   // the 8.9c level is gone
+  // without best_* the book is left alone
+  const [bare] = parseChanges({ timestamp: 3, price_changes: [{ asset_id: "T", price: "0.52", size: "5", side: "SELL" }] });
+  assert.equal(applyChange(book, bare).asks[0].price, 0.089);
+  const { placePM, P } = await import("../paper.js");
+  const m = { slug: "s", endMs: Date.now() + 120000, acceptingOrders: true, outcomes: [{ name: "Up", token: "T", price: 0.5 }, { name: "Down", token: "D", price: 0.5 }] };
+  const feed = { pm: { status: "live", market: m, target: 1, books: { T: book } }, hl: {} };
+  const r = placePM(feed, "UP", 10);
+  assert.equal(r.ok, false); assert.match(r.error, /looks stale/);
+  assert.equal(P.positions.length, 0);
+});
+
+test("a fill at less than half the market price is refused as a phantom", async () => {
+  const { placePM, P } = await import("../paper.js");
+  const m = { slug: "s2", endMs: Date.now() + 120000, acceptingOrders: true, outcomes: [{ name: "Up", token: "U", price: 0.5 }, { name: "Down", token: "V", price: 0.5 }] };
+  const feed = { pm: { status: "live", market: m, target: 1, books: { U: { token: "U", bids: [], asks: [{ price: 0.031, size: 100000 }], ts: 1 } } }, hl: {} };
+  const r = placePM(feed, "UP", 129);
+  assert.equal(r.ok, false); assert.match(r.error, /looks stale/);
+  assert.equal(P.positions.filter((p) => p.slug === "s2").length, 0);
+});
+
+test("discarding erases a paper trade as if it never happened", async () => {
+  const { P, discardPosition, discardClosed } = await import("../paper.js");
+  const cash0 = P.cash.Polymarket;
+  P.cash.Polymarket -= 100; P.positions.push({ id: 9001, venue: "Polymarket", kind: "bet", market: "BTC 5m", side: "UP", stake: 100, shares: 1000, entry: 0.1, endMs: Date.now() + 1e5 });
+  assert.equal(discardPosition(9001).ok, true);
+  assert.equal(P.cash.Polymarket, cash0); assert.equal(P.positions.some((p) => p.id === 9001), false);
+  // a closed trade: stake 100 paid, 500 came back (pnl +400): erasing restores the cash from before it
+  P.cash.Polymarket = cash0 - 100 + 500; P.history.unshift({ id: 9002, venue: "Polymarket", kind: "bet", market: "BTC 5m", side: "UP", stake: 100, pnl: 400, closedAt: Date.now() });
+  assert.equal(discardClosed(9002).ok, true);
+  assert.equal(P.cash.Polymarket, cash0); assert.equal(P.history.some((h) => h.id === 9002), false);
+  assert.equal(discardClosed(1234567).ok, false);
+});
+
+test("a stale bid above the ask cannot inflate the mark of a paper bet", async () => {
+  const { markOf } = await import("../paper.js");
+  const pos = { kind: "bet", token: "K", slug: "x", entry: 0.031 };
+  const feed = { pm: { market: null, books: { K: { token: "K", bids: [{ price: 0.499, size: 10 }], asks: [{ price: 0.031, size: 10 }], ts: 1 } } }, hl: {} };
+  assert.equal(markOf(feed, pos), 0.031);
+  feed.pm.books.K.asks = [{ price: 0.52, size: 10 }];
+  assert.equal(markOf(feed, pos), 0.499);   // a normal book: the bid
+});

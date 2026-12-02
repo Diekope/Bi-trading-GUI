@@ -46,6 +46,7 @@ ALLOWED = {
     ("data", "GET"): ("/value", "/v2/value"),
 }
 MAX_BODY = 64 * 1024
+MAX_PERSIST = 16 * 1024 * 1024   # the log and the paper account the page keeps on disk
 # The engine reads the candle store; this worktree may have none, so fall back to the main checkout's.
 def _configured_folder() -> str:
     try:
@@ -129,7 +130,7 @@ class Handler(SimpleHTTPRequestHandler):
         body: dict = {}
         if method == "POST":
             length = int(self.headers.get("Content-Length") or 0)
-            if length > MAX_BODY:
+            if length > (MAX_PERSIST if self.path.startswith("/api/persist/") else MAX_BODY):
                 self._send(413, b'{"error":"body too large"}')
                 return
             try:

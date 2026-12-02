@@ -1,3 +1,4 @@
+import { push } from "./persist.js";
 // Live public feeds for the sandbox, ported from src/bi_trading/data/{feed,polymarket_feed,polymarket_data}.py.
 // Parsers and dispatchers are pure so they can be tested without a socket (see test/feeds.test.mjs).
 
@@ -46,7 +47,13 @@ export const emit = () => listeners.forEach((f) => f());
 const LOG_KEY = "bi-trading-sandbox-log-v1", LOG_MAX = 2000;
 const logStore = () => { try { return typeof localStorage === "undefined" ? null : localStorage; } catch { return null; } };
 let logTimer = 0;
-const saveLog = () => { clearTimeout(logTimer); logTimer = setTimeout(() => { try { logStore()?.setItem(LOG_KEY, JSON.stringify(events)); } catch { /* full or blocked */ } }, 300); };
+const saveLog = () => { clearTimeout(logTimer); logTimer = setTimeout(() => { try { logStore()?.setItem(LOG_KEY, JSON.stringify(events)); } catch { /* full or blocked */ } push("log", () => events, 0); }, 300); };
+// Add events the server kept (older sessions, other browsers) to the log in memory.
+export function mergeLog(list) {
+  const now = new Set(events.map((e) => `${e.t}|${e.message}`));
+  events.push(...(list || []).filter((e) => e && !now.has(`${e.t}|${e.message}`)));
+  events.sort((x, y) => y.t - x.t); if (events.length > LOG_MAX) events.length = LOG_MAX; emit();
+}
 export function restoreLog(history = []) {
   let saved = [];
   try { saved = JSON.parse(logStore()?.getItem(LOG_KEY) || "[]"); } catch { saved = []; }
@@ -157,7 +164,7 @@ export function parseChanges(msg) {
   for (const it of Array.isArray(msg.price_changes) ? msg.price_changes : []) {
     const token = it?.asset_id, price = num(it?.price), size = num(it?.size), side = String(it?.side || "").toUpperCase();
     if (!token || price === null || size === null || (side !== "BUY" && side !== "SELL")) continue;
-    out.push({ token: String(token), price, size, side, ts });
+    out.push({ token: String(token), price, size, side, ts, bestBid: num(it?.best_bid), bestAsk: num(it?.best_ask) });
   }
   return out;
 }
@@ -166,7 +173,13 @@ export function applyChange(book, ch) {
   const i = list.findIndex((x) => x.price === ch.price);
   if (i >= 0) { if (ch.size <= 0) list.splice(i, 1); else list[i].size = ch.size; } else if (ch.size > 0) list.push({ price: ch.price, size: ch.size });
   list.sort((a, b) => (buy ? b.price - a.price : a.price - b.price));
-  return { ...book, bids: buy ? list : book.bids, asks: buy ? book.asks : list, ts: ch.ts || book.ts };
+  let bids = buy ? list : book.bids, asks = buy ? book.asks : list;
+  // The event also carries the venue's own best bid and ask. A level on the wrong side of them is one whose removal this
+  // page missed (it was filled or pulled): left in, a stale ask far below the market made a paper fill at 8.9c when the
+  // real ask was near 50c.
+  if (ch.bestAsk != null && ch.bestAsk > 0) asks = asks.filter((x) => x.price >= ch.bestAsk - 1e-9);
+  if (ch.bestBid != null && ch.bestBid > 0) bids = bids.filter((x) => x.price <= ch.bestBid + 1e-9);
+  return { ...book, bids, asks, ts: ch.ts || book.ts };
 }
 export function parseTrade(msg) {
   const token = msg?.asset_id, price = num(msg?.price);
