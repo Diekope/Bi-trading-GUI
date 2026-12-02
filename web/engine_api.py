@@ -287,6 +287,7 @@ def run_polymarket_inputs(body: dict):
         half_spread=_num(body, "half_spread_cents", 1, 0, 50) / 100,
         fee_pct=_num(body, "fee_pct", 0, 0, 50), tp=_num(body, "tp", 0, 0, 10_000), sl=_num(body, "sl", 0, 0, 100),
         max_stake=_num(body, "max_stake", 500, 0, 1e12),
+        fill_delay=int(_num(body, "fill_delay", 1, 0, 3)),   # the web fills one minute after the decision unless told otherwise
     )
     first, last = _span(body, polymarket_history.HISTORY_START_MS)
     bars = load_candles(first, last)

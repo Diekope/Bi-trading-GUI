@@ -335,12 +335,73 @@ def download_stop(_body: dict | None = None) -> dict:
     return {"ok": True}
 
 
+# -- the Polymarket price history download ------------------------------------------------------
+# The desktop's downloader is a Qt object; this runs its own fetch (`fetch_windows`) and store (`append_rows`) on a thread.
+
+PM_DL: dict = {"state": "idle", "done": 0, "total": 0, "error": "", "stop": False}
+
+
+def _pm_download() -> None:
+    import asyncio
+    import time
+    from datetime import UTC, datetime
+
+    import httpx
+    from bi_trading.data import polymarket_history as H
+
+    async def run() -> None:
+        newest = int(time.time() * 1000) // H.WINDOW_MS * H.WINDOW_MS - 2 * H.WINDOW_MS   # only windows that have settled
+        todo = H.PolymarketHistoryDownloader.missing(H.HISTORY_START_MS, newest)
+        PM_DL.update(total=len(todo), done=0)
+        pending: dict = {}
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            for at in range(0, len(todo), H.GAMMA_BATCH):
+                if PM_DL["stop"]:
+                    break
+                rows = await H.fetch_windows(client, todo[at : at + H.GAMMA_BATCH])
+                for row in rows:
+                    pending.setdefault(H.history_file(datetime.fromtimestamp(row.start_ms / 1000, UTC).year), []).append(row)
+                PM_DL["done"] += len(rows)
+                if sum(len(v) for v in pending.values()) >= H.FLUSH_ROWS:
+                    H.PolymarketHistoryDownloader._flush(pending)
+        H.PolymarketHistoryDownloader._flush(pending)   # what arrived is kept, also on stop or failure
+
+    try:
+        asyncio.run(run())
+        PM_DL["state"] = "stopped" if PM_DL["stop"] else "done"
+    except Exception as exc:  # noqa: BLE001 - the page shows the reason
+        PM_DL["state"], PM_DL["error"] = "failed", f"{type(exc).__name__}: {exc}"[:240]
+
+
+def pm_download_start(_body: dict | None = None) -> dict:
+    if PM_DL["state"] == "running":
+        return pm_download_status()
+    PM_DL.update(state="running", done=0, total=0, error="", stop=False)
+    threading.Thread(target=_pm_download, name="web-pm-history", daemon=True).start()
+    return pm_download_status()
+
+
+def pm_download_status(_body: dict | None = None) -> dict:
+    from bi_trading.data import polymarket_history as H
+
+    have, missing, newest = H.coverage()
+    return {k: PM_DL[k] for k in ("state", "done", "total", "error")} | {"have": have, "missing": missing, "newest": newest}
+
+
+def pm_download_stop(_body: dict | None = None) -> dict:
+    PM_DL["stop"] = True
+    return {"ok": True}
+
+
 ROUTES = {
     ("GET", "/api/runs"): list_runs,
     ("POST", "/api/runs/save"): save_run,
     ("POST", "/api/runs/load"): load_run,
     ("POST", "/api/runs/delete"): delete_run,
     ("POST", "/api/runs/rename"): rename_run,
+    ("POST", "/api/data/polymarket"): pm_download_start,
+    ("GET", "/api/data/polymarket/status"): pm_download_status,
+    ("POST", "/api/data/polymarket/stop"): pm_download_stop,
     ("POST", "/api/data/download"): download_start,
     ("GET", "/api/data/download/status"): download_status,
     ("POST", "/api/data/download/stop"): download_stop,

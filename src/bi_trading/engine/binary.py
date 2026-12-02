@@ -53,6 +53,12 @@ class BinaryParams:
     # The most one bet may stake, dollars; 0 is no cap. Without a cap a winning run
     # reinvests without limit and the equity grows past anything a market could fill.
     max_stake: float = 0.0
+    # Minutes between the decision and the fill. A decision is made on a candle that has just closed, but the price
+    # history holds sparse last-trade samples, not an executable ask: filling at the sample of the decision minute
+    # buys at a price that has not yet moved with the candle (on the full history a rule that buys UP after a green
+    # minute while UP is cheap "earned" +47% a bet that way and -6% when filled one minute later). 0 keeps the
+    # old same-sample fill; 1 fills at the next minute's price.
+    fill_delay: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -236,8 +242,13 @@ def run_binary(
         if decision is None:
             result.window_equity.append(equity)
             continue
+        signal_row = first + decision
+        side = signals[signal_row]
+        decision += max(0, params.fill_delay)          # the fill happens later; the exit walk starts after it
+        if decision > STEPS - 2:                       # no price left in the window to fill at
+            result.window_equity.append(equity)
+            continue
         i = first + decision
-        side = signals[i]
         quote = cols["up_price"][i] if side == "up" else cols["down_price"][i]
         entry_price = min(0.99, float(quote) + params.half_spread)
         stake = equity * params.stake_pct / 100.0

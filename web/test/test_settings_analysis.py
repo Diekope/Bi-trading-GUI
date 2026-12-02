@@ -103,6 +103,16 @@ class Analysis(unittest.TestCase):
         self.assertLessEqual(max(t.stake for t in capped.trades), 25.0 + 1e-9)
         self.assertGreater(max(t.stake for t in big.trades), 25.0)
 
+    def test_fill_delay_moves_the_entry_to_a_later_minute(self):
+        bars = engine_api.load_candles(NOW_MS - 3 * 86_400_000, NOW_MS)
+        same = binary.always_side(bars, [], "up", binary.BinaryParams(capital=1000, stake_pct=5, fill_delay=0))
+        later = binary.always_side(bars, [], "up", binary.BinaryParams(capital=1000, stake_pct=5, fill_delay=1))
+        self.assertTrue(same.trades and later.trades)
+        self.assertEqual({t.entry_minute for t in same.trades}, {1})
+        self.assertEqual({t.entry_minute for t in later.trades}, {2})
+        deep = binary.always_side(bars, [], "up", binary.BinaryParams(capital=1000, stake_pct=5, fill_delay=9), minute=4)
+        self.assertEqual(deep.trades, [])             # no minute left to fill in
+
 
 if __name__ == "__main__":
     unittest.main()

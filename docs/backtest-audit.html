@@ -105,7 +105,7 @@ const F=[
  f:"Done: the default is 100 bars. A settings file that already says 0 keeps 0."},
 {l:"med",st:"Partly fixed 2026-11-19",t:"Sizing and liquidity are unrealistic",
  b:["One position at a time, sized from deployable cash and a <code>Max cash</code> cap, so returns depend on the cap.","No minimum lot, tick rounding, volume limit or market impact. Volume is loaded but never used for fills."],
- f:"Done: an entry is capped at a share of the bar's traded value (<code>backtest.participation</code>, 1% by default); the Polymarket engine takes a <code>max_stake</code> per bet (the web page defaults to 500) so a winning run no longer compounds to absurd equity. Open: minimum lot, tick rounding, market impact, and the ML builder's own simulator (<code>rule_stats</code>)."},
+ f:"Done: an entry is capped at a share of the bar's traded value (<code>backtest.participation</code>, 1% by default); the Polymarket engine takes a <code>max_stake</code> per bet (the web page defaults to 500) so a winning run no longer compounds to absurd equity. The Polymarket price history is sparse last-trade samples, so a rule that buys as a candle closes filled at a price that had not yet moved with it ("Cheap side": +47% a bet at the decision minute, -3.4% one minute later); <code>fill_delay</code> (web default 1) fills at the next minute. Open: minimum lot, tick rounding, market impact, and the ML builder's own simulator (<code>rule_stats</code>)."},
 {l:"low",t:"Two walks to keep in sync by hand",
  b:["<code>_python_walk</code> and <code>run_walk</code> are held equal by tests. Fixes for gaps and fills must be made twice, plus in both random-entry functions."]},
 {l:"low",st:"Fixed 2026-11-20",t:"Docs contradict each other",
