@@ -80,7 +80,7 @@ a truth belongs is the author's business, and it evaluates nothing — that is t
 walk's job, later.
 
 **Polymarket rules** (the Builder with the venue switch on Polymarket) also know
-`up_price`, `down_price`, `minute`, `seconds_left`, `fair` and `move`, next to the bar's fields, so one
+`up_price`, `down_price`, `minute`, `seconds_left`, `fair`, `move` and `price_age`, next to the bar's fields, so one
 rule can mix candle indicators with the share price; an exit rule sees them too, plus
 `price`, `entry`, `pnl`, `tp`, `sl` and `bars` for the open bet. They exist only in
 the Polymarket backtest ([polymarket-backtest.md](polymarket-backtest.md)); the

@@ -91,10 +91,19 @@ with `sigma` the per-second volatility of the last hour of 1-minute returns. The
 result says how many bets were entered at a real price and how many outcomes were
 estimated.
 
+## Checking a result
+
+The web Backtest has a Robustness check that re-runs a strategy on decisions made
+on prices younger than 30 s only, with wider spreads, filled at the decision
+minute and a minute later, and against a null benchmark of efficient prices. Rules
+can read `fair`, `move` and `price_age` (see [formulas.md](formulas.md)). Always-bet
+rules lose about the spread; only segmented rules deserve a live paper test.
+
 ## What it cannot tell you
 
 - **No order book.** Depth and spread were never recorded; the half spread is an
-  assumption you set, and a large stake would move the price.
+  assumption you set, and a large stake would move the price. The web page can now record
+  the live book (`web/book_api.py`) so replays become possible once enough days exist.
 - **Samples are sparse and can be stale.** About one price a minute, and a sample is
   the last trade or quote at or before the decision, up to a minute old. A rule
   that finds "cheap" shares may be seeing a stale price that was gone when the order
