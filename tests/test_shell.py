@@ -832,3 +832,12 @@ def test_the_embedded_terminal_hides_its_top_bar(app: QApplication) -> None:
         assert window.top_bar.isVisible() is False
     finally:
         window.close()
+
+
+def test_web_flag_starts_the_web_server_not_the_hub(monkeypatch) -> None:
+    import bi_trading.__main__ as entry
+
+    seen: list[list[str]] = []
+    monkeypatch.setattr(entry, "serve_web", lambda args: seen.append(args) or 0)
+    assert entry.main(["--web", "--port", "8123"]) == 0
+    assert seen == [["--port", "8123"]]

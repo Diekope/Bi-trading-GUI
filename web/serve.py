@@ -5,6 +5,7 @@ Why: browsers refuse cross-origin calls that the venue does not allow, and Polym
 reported to allow only its own origin. Python is not subject to that, so this relay makes the calls
 server-side and the page talks to `localhost` only.
 
+    uv run bi-trading --web               # the same server, from the app's command
     uv run python web/serve.py            # then open http://localhost:8000
     python3 web/serve.py --port 8080      # works without uv if `websockets` is installed
 
@@ -215,10 +216,10 @@ async def run_ws(port: int, http_port: int, started: asyncio.Event | None = None
         await asyncio.Future()
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--port", type=int, default=8000)
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
     httpd = make_http(args.port)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     print(f"Sandbox: http://localhost:{args.port}   (offline demo: http://localhost:{args.port}/test/mock.html)")

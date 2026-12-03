@@ -2,8 +2,8 @@
 
 This document describes the target design as it exists in the web sandbox (`web/`, branch `planning`): what each window shows, how it behaves, and how the windows relate. It does not compare against any other implementation.
 
-- Run it: `uv run python web/serve.py`, then open http://localhost:8000. Offline demo with fake feeds: http://localhost:8000/test/mock.html.
-- Screenshots: `web/docs/screens/` (1280 x 860). They were captured with the offline demo, so prices, balances and the "mock window" market title are demo values.
+- Run it: `uv run python web/serve.py`, then open http://localhost:8000. Test harness with fake feeds (not part of a normal run): http://localhost:8000/test/mock.html.
+- Screenshots: `web/docs/screens/` (1280 x 860). They were captured on 2026-12-03 with the real engine and strategies behind `serve.py` and fake venue feeds (the "mock window" market, random candles; the Polymarket BTC line stays empty because the fake feeds carry no Binance stream), so prices and the paper account are test values.
 - One screenshot per window below. Where a window changes with the venue, there is one per variant.
 
 ## 1. The shell (on every window)
@@ -98,7 +98,7 @@ Selecting the DOWN tile:
 ![Live in LIVE mode refusing an order](docs/screens/22-live-mode-refuses-orders.png)
 `docs/screens/22-live-mode-refuses-orders.png`
 
-- A feed that is not delivering: the column says `error` (or `stale`, `connecting`) and `no data`, a chip appears in the top bar, and the cause is in Logs. The chart and book of a feed that is down are left empty (nothing is generated in their place; older screenshots in `docs/screens/` still show the earlier demo data).
+- A feed that is not delivering: the column says `error` (or `stale`, `connecting`) and `no data`, a chip appears in the top bar, and the cause is in Logs. The chart and book of a feed that is down are left empty (nothing is generated in their place).
 
 ![Live with feeds degraded](docs/screens/23-feeds-offline.png)
 `docs/screens/23-feeds-offline.png`
@@ -188,9 +188,9 @@ A header with the venue connection status, then two columns. Left: the **Polymar
 
 **Percent next to cash.** Every cash PnL is followed by its percentage, with the bases listed under Portfolio.
 
-**Data sources.** Hyperliquid: candles, order book, mid prices and BTC best bid and offer (live), plus the optional account value. Polymarket: the current 5-minute BTC up/down market, its order books and trades, plus the optional positions value. A small local relay (`web/serve.py`) makes the venue calls the browser cannot make itself. If a source is unavailable, the affected card says `demo data` and keeps working with synthetic values.
+**Data sources.** Hyperliquid: candles, order book, mid prices and BTC best bid and offer (live), plus the optional account value. Polymarket: the current 5-minute BTC up/down market, its order books and trades, plus the optional positions value. A small local relay (`web/serve.py`) makes the venue calls the browser cannot make itself. If a source is unavailable, the affected card says `no data` and stays empty: the page generates no values.
 
-**Data that is demo only:** strategy signals and `model_p`, every Builder, Backtest and ML figure and curve, and the Logs history from before the session.
+**Engine figures:** every Builder, Backtest and ML figure and curve comes from the real engine through `serve.py`; strategy signals read the live feeds. Nothing is invented. Polymarket Live has a **Read** switch (Every second or Closed candle) that sets how often the armed rule is read in paper trading.
 
 ## 4. Code map
 

@@ -24,6 +24,14 @@ uv sync --extra ml                      # scikit-learn + torch, to train models 
 uv sync --extra venues --extra native --extra ml   # all; `uv sync` is exact, so name every extra
 ```
 
+### The web version
+
+```sh
+uv run bi-trading --web             # then open http://localhost:8000  (--port 8080 to change it)
+```
+
+The same screens run in a browser, on the real engine, through a small local server (127.0.0.1 only, Ctrl+C stops it). Open the address it prints, not a file. Backtests read the candles of the desktop app's data folder (Settings -> Data folder, or `BI_TRADING_DATA=/path/to/candles`). The ML screens need `uv sync --extra ml`. `uv run python web/serve.py` does the same. Details and every screen: [web/README.md](web/README.md).
+
 The app launches as a whole with one command, `bi-trading` (also `python -m bi_trading`). Its views are Home, Live, Builder, Backtest, ML, Logs and Settings.
 
 ## Orders are dry-run by default
