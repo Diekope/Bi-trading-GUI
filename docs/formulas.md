@@ -40,6 +40,9 @@ gets no error line, a typo gets its place — `line 2, column 9: unknown name
 'clsoe'`, or `fill the empty slot before this can be read` while a slot is
 blank.
 
+**`model_p_down`** is the model's P(down), always `1 - model_p`: a shorthand the parser rewrites, so a rule on it
+needs the same model and is unknown wherever `model_p` is.
+
 **`model_p`** is the probability an ML model gives for the bar closing higher, between 0 and 1
 and unknown (never zero) where the model has no honest call. A rule that compares it is
 false there. See [ML strategies](ml.md).

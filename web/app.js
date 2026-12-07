@@ -1,4 +1,4 @@
-import { views, state, attrName, logSelected, undoRule, openTrade, draw, normalize, latency, balances, paintAll, engAct, setSField, setRerender, setToast, setAutoRun, pan } from "./views.js";
+import { highlight, views, state, attrName, logSelected, undoRule, openTrade, draw, normalize, latency, balances, paintAll, engAct, setSField, setRerender, setToast, setAutoRun, pan } from "./views.js";
 import { mlAct, mbInput, openArch, pickLiveModel } from "./mlview.js";
 import { runAct, dlAct, pdAct, pdAuto, bkAct, pmStake, settingsAct, liveAct, liveTick, liveDay, autoTick, autoStrategy, paperGuard } from "./datactl.js";
 import { boot, heartbeat, E } from "./engine.js";
@@ -213,11 +213,12 @@ document.addEventListener("change", (e) => {
   if (dd.pickstr === "liveModel") { pickLiveModel(e.target.value); render(); return; }
   if (mbInput(e.target)) { render(); return; }
   const f = e.target.dataset.flip; if (f) { state[f] = e.target.checked; render(); } const k = e.target.dataset.pick; if (k) { state[k] = Number(e.target.value); if (k === "strat") state.userStrat = true; render(); } const ks = e.target.dataset.pickstr; if (ks) { state[ks] = e.target.value; state.logSel = -1; render(); } });
+document.addEventListener("scroll", (e) => { const t = e.target; if (t?.classList?.contains("code")) { const hl = t.parentElement?.querySelector(".codehl"); if (hl) { hl.scrollTop = t.scrollTop; hl.scrollLeft = t.scrollLeft; } } }, true);
 document.addEventListener("input", (e) => {
   lastInput = Date.now(); const d = e.target.dataset || {};
-  if (d.bind) { state.form[d.bind] = e.target.value; if (d.bind === "logQ" || d.bind.startsWith("ml") || d.bind.startsWith("tr_") || d.bind.startsWith("bt_") || d.bind.startsWith("gen_") || d.bind === "wfFolds") render(); }
+  if (d.bind) { state.form[d.bind] = e.target.value; if (d.bind === "logQ" || d.bind.startsWith("ml") || d.bind.startsWith("tr_") || d.bind.startsWith("bt_") || d.bind.startsWith("gen_") || d.bind === "wfFolds" || d.bind === "testP") render(); }
   if (mbInput(e.target)) render();
-  if (d.sfield) setSField(d.sfield, e.target.value); // the builder edits the selected strategy; checks re-render when they land
+  if (d.sfield) { setSField(d.sfield, e.target.value); const hl = e.target.parentElement?.querySelector(".codehl"); if (hl) hl.innerHTML = highlight(e.target.value); } // the builder edits the selected strategy; checks re-render when they land
   if (location.hash === "#builder" && (formulaInput(e.target) || rulesInput(e.target))) render();
 });
 // Always to scale: below the 1280 x 860 the screens were laid out for, the whole app shrinks evenly

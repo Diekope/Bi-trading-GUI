@@ -9,3 +9,9 @@ test("fair and move are in the Polymarket variable lists and the rule words", ()
   assert.ok(PM_WORDS.includes("fair") && PM_WORDS.includes("move") && PM_WORDS.includes("price_age"));
   assert.ok(!Object.values(dataGroups("Hyperliquid")).flat().includes("fair"));   // Hyperliquid rules have no market price
 });
+
+test("model_p_down is a Hyperliquid variable next to model_p", () => {
+  const hl = Object.values(dataGroups("Hyperliquid")).flat();
+  assert.ok(hl.includes("model_p") && hl.includes("model_p_down"));
+  assert.ok(!Object.values(dataGroups("Polymarket")).flat().includes("model_p_down"));
+});

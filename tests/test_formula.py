@@ -280,7 +280,7 @@ def test_the_exit_vocabulary_is_the_trade_and_no_indicators() -> None:
 def test_names_with_no_history_validate_but_carry_nothing() -> None:
     from bi_trading.engine.formula import ENTRY_FIELDS, NO_HISTORY
 
-    assert NO_HISTORY == ("model_p", "spread", "liquidity", "days_left")
+    assert NO_HISTORY == ("model_p", "model_p_down", "spread", "liquidity", "days_left")
     # They are part of the entry vocabulary, so a rule may name them.
     assert set(NO_HISTORY) <= set(ENTRY_FIELDS)
     assert "close" in ENTRY_FIELDS
@@ -314,3 +314,15 @@ def test_the_exit_vocabulary_refuses_bar_names_and_indicators() -> None:
     assert parse(
         "pnl > abs(0 - 1) and bars > max(10, 5)", EXIT_FIELDS, EXIT_FUNCTIONS
     ).condition is not None
+
+
+def test_model_p_down_is_one_minus_model_p() -> None:
+    from bi_trading.engine.formula import ENTRY_FIELDS, parse
+    from bi_trading.engine.formula_eval import watch_values
+
+    f = parse("model_p_down >= 0.6", ENTRY_FIELDS)
+    bar = {"timestamp": 0, "open": 1.0, "high": 2.0, "low": 0.5, "close": 1.5, "volume": 1.0}
+    assert watch_values(f, [{**bar, "model_p": 0.3}], ENTRY_FIELDS)[1] is True
+    assert watch_values(f, [{**bar, "model_p": 0.5}], ENTRY_FIELDS)[1] is False
+    named = parse("p = model_p_down\np > 0.5", ENTRY_FIELDS)
+    assert watch_values(named, [{**bar, "model_p": 0.2}], ENTRY_FIELDS)[1] is True

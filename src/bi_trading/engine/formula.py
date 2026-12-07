@@ -69,7 +69,7 @@ EXIT_FIELDS = ("price", "entry", "tp", "sl", "pnl", "bars")
 # probability, spread, book or expiry in the candle store. They validate, and
 # they evaluate to nothing, so a rule that leans on one says so rather than
 # quietly reading zero.
-NO_HISTORY = ("model_p", "spread", "liquidity", "days_left")
+NO_HISTORY = ("model_p", "model_p_down", "spread", "liquidity", "days_left")
 
 # The entry vocabulary: the bar, plus those words, and `price` — the close,
 # the market price a Polymarket-style rule names.
@@ -106,6 +106,7 @@ FIELD_NOTES: dict[str, str] = {
     "pnl": "the open profit or loss, as a percentage",
     "bars": "how many bars the trade has been open",
     "model_p": "P(up) from an ML model — only a strategy made in the ML builder has it",
+    "model_p_down": "P(down) from the same model: 1 - model_p, so the two always add up to 1",
     "spread": "the bid/ask spread — no history in a backtest",
     "liquidity": "how deep the book is — no history in a backtest",
     "days_left": "days until the market closes — no history in a backtest",
@@ -599,6 +600,8 @@ _COMPOSITES = {
 
 def _expand(node):
     """The tree with every composite call rewritten into the base functions."""
+    if isinstance(node, Name):
+        return _ALIASES.get(node.name, node)
     if isinstance(node, Call):
         args = tuple(_expand(a) for a in node.args)
         build = _COMPOSITES.get(node.func)
@@ -742,7 +745,13 @@ def parse(
     return formula
 
 
+# Words that are shorthand for an expression: `model_p_down` is the model's P(down), always 1 - model_p.
+_ALIASES = {"model_p_down": Binary("-", Number(1.0), Name("model_p"))}
+
+
 def _has_composite(node) -> bool:
+    if isinstance(node, Name):
+        return node.name in _ALIASES
     if isinstance(node, Call):
         return node.func in _COMPOSITES or any(_has_composite(a) for a in node.args)
     if isinstance(node, Unary):

@@ -94,6 +94,8 @@ PALETTES: tuple = (
             Item("volume", ("volume",)),
             Item("model_p", ("model_p",), "P(up) from an ML model — set by the ML builder",
                  missing=True),
+            Item("model_p_down", ("model_p_down",), "P(down) from an ML model: 1 - model_p",
+                 missing=True),
             Item("spread", ("spread",), "the bid/ask spread — no history here",
                  missing=True),
             Item("liquidity", ("liquidity",), "book depth — no history here",

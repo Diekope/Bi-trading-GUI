@@ -106,7 +106,7 @@ const WORDS = {
   open: "the open", high: "the high", low: "the low", close: "the close", volume: "the volume", price: "the price",
   up_price: "the UP price", down_price: "the DOWN price", minute: "the minute", seconds_left: "the seconds left", fair: "the fair UP price", move: "Bitcoin's move in the window", price_age: "the price age (s)",
   pnl: "the trade's gain (%)", entry: "the entry price", tp: "the take profit", sl: "the stop loss", bars: "the bars held",
-  model_p: "the model's P(up)", funding: "the funding", oi: "the open interest", spread: "the spread", liquidity: "the liquidity", days_left: "the days left",
+  model_p: "the model's P(up)", model_p_down: "the model's P(down)", funding: "the funding", oi: "the open interest", spread: "the spread", liquidity: "the liquidity", days_left: "the days left",
 };
 const SAY_OP = { "<": "is below", "<=": "is at most", ">": "is above", ">=": "is at least", "==": "equals", "!=": "is not", "+": "+", "-": "−", "*": "×", "/": "÷", "%": "mod", "^": "to the power" };
 const SAY_FN = {

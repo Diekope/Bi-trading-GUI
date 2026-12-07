@@ -198,3 +198,11 @@ table.nowrap td, table.nowrap th { white-space: nowrap; }
 /* Portfolio scrolls: its charts get a height of their own */
 /* flex: none: the base canvas rule (flex: 1 1 0) gives a zero height in a card whose own height is automatic */
 #pf, #lf { display: block; width: 100%; height: 190px; flex: none; } #tr { display: block; width: 100%; height: 150px; flex: none; }
+
+/* The Builder's code editor: a coloured layer under a transparent textarea, same box and font, so the text keeps its colours as it is typed. */
+.codewrap { position: relative; min-height: 120px; background: var(--well); border: 1px solid var(--border); border-radius: 6px; }
+.codewrap .codehl, .codewrap textarea.code { position: absolute; inset: 0; margin: 0; padding: 10px; border: 0; width: 100%; height: 100%; box-sizing: border-box; font: 12px/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: break-word; overflow: auto; scrollbar-width: none; }
+.codewrap .codehl { pointer-events: none; color: var(--text); }
+.codewrap textarea.code { background: transparent; color: transparent; caret-color: var(--text); resize: none; outline: none; }
+.codewrap textarea.code::selection { background: rgba(255, 200, 80, .28); color: transparent; }
+.hl-kw { color: var(--up); font-weight: 600; } .hl-math { color: #5fd6d0; } .hl-ind { color: var(--accent); } .hl-var { color: #e87aa6; } .hl-data { color: #8ab4ff; } .hl-pmv { color: #7f9bff; } .hl-cmt { color: var(--muted); font-style: italic; }

@@ -122,6 +122,8 @@ def rule_now(body: dict) -> dict:
             bar["price_age"] = 0.0        # the live price is current
     model = str(body.get("model") or "").strip()
     note = ""
+    if not model and body.get("modelP") is not None:      # a value typed in the Builder to see what the rule does with it
+        bars[-1]["model_p"] = min(1.0, max(0.0, float(body["modelP"])))
     if model:
         got = ml_api.live({"model": model, "windowStart": body.get("windowStart") if pm else None, "now": int(time.time() * 1000)})
         if got.get("p") is None:

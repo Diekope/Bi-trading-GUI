@@ -1,4 +1,4 @@
-import { FUNCS, EXIT_FUNCS, insertion } from "./rule.js";
+import { FUNCS, EXIT_FUNCS, insertion, kind, tokenize, lines, assigned } from "./rule.js";
 import { schemaHtml, canDraw } from "./schema.js";
 import { dataGroups, strategies } from "./synth.js";
 import { drawCandles, drawLines, drawArea } from "./chart.js";
@@ -108,7 +108,7 @@ const explainWell = () => {
   const w = state.codeSel, N = NOTES.data;
   if (!w) return `<div class="well"><b class="sec" style="font-size:10px">About a word</b><div class="cap" style="margin-top:6px">Click a variable or a function to see what it is and how to write it.</div></div>`;
   const isFn = w in FUNCS, note = N?.notes?.[w] ?? "…", ex = isFn ? insertion(w).join("").replace(/,/g, ", ") : null;
-  const use = isFn ? `${ex}` : w === "model_p" ? "model_p >= 0.6" : w === "fair" ? "minute == 3 and fair - up_price >= 0.3" : w === "move" ? "move >= 0.1 and up_price < 0.6" : w === "price_age" ? "price_age <= 30" : ["pnl", "tp", "sl"].includes(w) ? (w === "pnl" ? "pnl >= tp or pnl <= -sl" : `pnl ${w === "tp" ? ">=" : "<="} ${w === "tp" ? "tp" : "-sl"}`) : ["entry", "bars", "price"].includes(w) && state.ruleSide === "exit" ? (w === "bars" ? "bars >= 12" : w === "price" ? "price > entry * 1.01" : "price < entry * 0.99") : isPM() && ["up_price", "down_price"].includes(w) ? `${w} < 0.4` : w === "minute" ? "minute >= 2" : w === "seconds_left" ? "seconds_left < 60" : `${w} > sma(${w}, 20)`;
+  const use = isFn ? `${ex}` : w === "model_p" ? "model_p >= 0.6" : w === "model_p_down" ? "model_p_down >= 0.6   # the same as model_p <= 0.4" : w === "fair" ? "minute == 3 and fair - up_price >= 0.3" : w === "move" ? "move >= 0.1 and up_price < 0.6" : w === "price_age" ? "price_age <= 30" : ["pnl", "tp", "sl"].includes(w) ? (w === "pnl" ? "pnl >= tp or pnl <= -sl" : `pnl ${w === "tp" ? ">=" : "<="} ${w === "tp" ? "tp" : "-sl"}`) : ["entry", "bars", "price"].includes(w) && state.ruleSide === "exit" ? (w === "bars" ? "bars >= 12" : w === "price" ? "price > entry * 1.01" : "price < entry * 0.99") : isPM() && ["up_price", "down_price"].includes(w) ? `${w} < 0.4` : w === "minute" ? "minute >= 2" : w === "seconds_left" ? "seconds_left < 60" : `${w} > sma(${w}, 20)`;
   return `<div class="well" style="display:grid;gap:6px"><b class="sec" style="font-size:10px">${esc(w)}${isFn ? "()" : ""}</b><span style="font-size:12px;line-height:1.45">${esc(note)}</span><span class="cap">How to write it</span><code class="mono" style="font-size:12px;background:var(--bg);padding:4px 6px;border-radius:5px">${esc(use)}</code>${isFn ? `<span class="cap">${FUNCS[w]} argument${FUNCS[w] === 1 ? "" : "s"}${w in FUNCS && !["abs", "sqrt", "log", "min", "max"].includes(w) && !EXIT_FUNCS.includes(w) ? " · entry rules only" : ""}</span>` : ""}</div>`;
 };
 const noIndicators = () => isPM() && state.ruleSide === "exit"; // a cash-out rule reads the bet and the market, no indicators
@@ -255,7 +255,7 @@ export function panWindow(all) {
 }
 const hlCard = () => { const h = hlData(), S = feed.hl;
   return `<section class="card" style="padding:14px 16px"><div class="row between"><div class="row"><b style="font-size:17px;color:var(--muted)">${state.coin}</b>${statusChip(S)}</div><div class="row"><b style="font-size:19px;color:var(--muted)">${pxFmt(h.price)}</b></div></div>
-      <div class="row between"><div class="row">${pills("coin", COINS)}</div><div class="row">${chartOpts()}${pills("tf", ["1m", "3m", "5m", "15m", "30m", "1h"])}</div></div><canvas id="hl" class="pannable" title="drag to move, scroll to zoom, double-click for the latest"></canvas>${posStrip("Hyperliquid")}</section>`; };
+      <div class="row between" style="flex-wrap:wrap"><div class="row">${pills("coin", COINS)}</div><div class="row" style="flex-wrap:wrap;justify-content:flex-end">${chartOpts()}${pills("tf", ["1m", "3m", "5m", "15m", "30m", "1h"])}</div></div><canvas id="hl" class="pannable" title="drag to move, scroll to zoom, double-click for the latest"></canvas>${posStrip("Hyperliquid")}</section>`; };
 
 const bookRows = (side, n) => {
   const S = feed.hl, b = S.status === "live" && S.book?.coin === S.coin ? S.book : null;
@@ -527,9 +527,41 @@ function schemaMode() {
 }
 function formulaMode() { return formulaView(bctx()); }
 function rulesMode() { return rulesView(bctx()); }
+
+// The code editor colours the words the way the tiles do: the text sits in a transparent textarea over this layer.
+export function highlight(text) {
+  const vars = assigned(lines(text).map(tokenize));
+  return String(text ?? "").split("\n").map((line) => {
+    let out = "", i = 0;
+    while (i < line.length) {
+      const m = /(#.*)|(\d+\.\d*|\.\d+|\d+)|([A-Za-z_]\w*)|(\s+)|(.)/y; m.lastIndex = i;
+      const r = m.exec(line); i = m.lastIndex;
+      const t = r[0], k = r[1] ? "cmt" : r[4] ? "" : kind(t, vars);
+      out += k ? `<span class="hl-${k}">${esc(t)}</span>` : esc(t);
+    }
+    return out;
+  }).join("\n") + "\n";
+}
+// Hyperliquid rules: the model's P(up) as a value to try, and P(down) = 1 - P(up), with what the rule says for it.
+const WHATIF = { key: "", res: null, busy: false };
+function probaCard() {
+  if (isPM() || state.ruleSide === "exit") return "";
+  const s = strat(), raw = state.form.testP ?? "0.5", p = Number(raw), ok = raw !== "" && Number.isFinite(p) && p >= 0 && p <= 1;
+  const uses = /model_p/.test(`${s.entry ?? ""} ${s.short_entry ?? ""}`);
+  const key = `${s.entry}|${s.short_entry}|${s.tf}|${p}`;
+  if (ok && uses && WHATIF.key !== key && !WHATIF.busy) {
+    WHATIF.busy = true; WHATIF.key = key;
+    api("/api/rule/now", { venue: "Hyperliquid", timeframe: s.tf || "1m", entry: s.entry ?? "", short_entry: s.short_entry ?? "", modelP: p })
+      .then((r) => { WHATIF.res = r; }).catch((e) => { WHATIF.res = { err: String(e.message || e) }; })
+      .finally(() => { WHATIF.busy = false; rerender(); });
+  }
+  const say = (k, label) => { const t = WHATIF.res?.[k]?.truth; return WHATIF.res?.[k] ? `<div class="row between" style="font-size:11px"><span>${label}</span><b class="${t ? "up" : "down"}">${t ? "true" : "false"}</b></div>` : ""; };
+  const result = !uses ? `<div class="cap">the rule does not read model_p</div>` : !ok ? "" : WHATIF.res?.err ? `<div class="cap">${esc(WHATIF.res.err)}</div>` : `${say("entry", "buy rule")}${say("short_entry", "short rule")}<div class="cap">on the live candles with this P(up)${s.model ? `; ${esc(s.model)} gives its own value live` : ""}</div>`;
+  return `<div class="row between" style="font-size:11px;margin-top:8px"><span title="model_p">P(up)</span><input type="text" ${bind("testP", 0.5)} style="width:64px;text-align:right;font-family:var(--mono)${ok ? "" : ";border-color:var(--down)"}"></div><div class="row between" style="font-size:11px;margin-top:4px"><span title="model_p_down = 1 - model_p">P(down)</span><span class="muted mono">${ok ? (1 - p).toFixed(4).replace(/0+$/, "").replace(/\.$/, "") : "—"}</span></div><div class="cap">try a P(up) from 0 to 1; P(down) = 1 - P(up)</div>${result}`;
+}
 function codeMode() {
-  return `<div class="grid grow" style="grid-template-columns:1fr 250px;gap:8px;min-height:0"><div class="well" style="display:flex;flex-direction:column;gap:6px"><div class="row between"><b class="mono" style="font-size:11px">formula.txt</b><span class="cap" style="font-size:10px">the code the tiles stand for — editable</span></div><textarea class="code grow" data-sfield="${ruleKey(state.ruleSide)}" spellcheck="false" style="background:var(--well);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:10px;font:12px/1.6 var(--mono);resize:none;min-height:120px">${esc(F().text)}</textarea><div class="row between"><span class="cap" style="font-size:10px">checked by the engine as you type</span>${validBadge()}</div></div>
-  <div style="display:grid;gap:8px;grid-template-rows:minmax(0,1fr) auto auto;min-height:0"><div class="well" style="overflow:auto;min-height:0"><b class="sec" style="font-size:10px">Variables</b><div style="display:grid;gap:4px;font-size:11px;margin-top:6px">${Object.entries(varGroups()).map(([g, a]) => `<span class="cap" style="font-size:10px;letter-spacing:.1em;margin-top:4px">${g.toUpperCase()}</span>${a.map((d) => `<div class="row between click ${state.codeSel === d ? "sel" : ""}" data-set="codeSel=${d}" style="cursor:pointer;${g.startsWith("Polymarket") ? "color:#7f9bff" : ""}"><span>${d}</span><span class="muted">float</span></div>`).join("")}`).join("")}<span class="cap" style="font-size:10px;letter-spacing:.1em;margin-top:4px">FUNCTIONS</span>${Object.entries(FUNCS).filter(([k]) => state.ruleSide !== "exit" || EXIT_FUNCS.includes(k)).map(([k, v]) => [k + "()", v + (v === 1 ? " arg" : " args")]).map(([a, b]) => `<div class="row between click ${state.codeSel === a.slice(0, -2) ? "sel" : ""}" data-set="codeSel=${a.slice(0, -2)}" style="cursor:pointer"><span>${a}</span><span class="muted">${b}</span></div>`).join("")}</div></div><div class="well"><b class="sec" style="font-size:10px">Values</b><div class="row between" style="font-size:11px;margin-top:6px"><span>close</span><span class="muted mono">${isPM() ? btcData().candles.at(-1)?.c != null ? pxFmt(btcData().candles.at(-1).c) : "—" : pxFmt(hlData().candles.at(-1)?.c)}</span></div><div class="cap">the last close on the live chart</div><div class="row between" style="font-size:11px;margin-top:6px"><span>rule</span>${validBadge()}</div><div class="cap">checked by the engine</div></div>${explainWell()}</div></div>`;
+  return `<div class="grid grow" style="grid-template-columns:1fr 250px;gap:8px;min-height:0"><div class="well" style="display:flex;flex-direction:column;gap:6px"><div class="row between"><b class="mono" style="font-size:11px">formula.txt</b><span class="cap" style="font-size:10px">the code the tiles stand for — editable</span></div><div class="codewrap grow"><pre class="codehl mono" aria-hidden="true">${highlight(F().text)}</pre><textarea class="code" data-sfield="${ruleKey(state.ruleSide)}" spellcheck="false">${esc(F().text)}</textarea></div><div class="row between"><span class="cap" style="font-size:10px">checked by the engine as you type</span>${validBadge()}</div></div>
+  <div style="display:grid;gap:8px;grid-template-rows:minmax(170px,1fr) auto auto;min-height:0;overflow:auto;align-content:start"><div class="well" style="overflow:auto;min-height:0"><b class="sec" style="font-size:10px">Variables</b><div style="display:grid;gap:4px;font-size:11px;margin-top:6px">${Object.entries(varGroups()).map(([g, a]) => `<span class="cap" style="font-size:10px;letter-spacing:.1em;margin-top:4px">${g.toUpperCase()}</span>${a.map((d) => `<div class="row between click ${state.codeSel === d ? "sel" : ""}" data-set="codeSel=${d}" style="cursor:pointer;${g.startsWith("Polymarket") ? "color:#7f9bff" : ""}"><span>${d}</span><span class="muted">float</span></div>`).join("")}`).join("")}<span class="cap" style="font-size:10px;letter-spacing:.1em;margin-top:4px">FUNCTIONS</span>${Object.entries(FUNCS).filter(([k]) => state.ruleSide !== "exit" || EXIT_FUNCS.includes(k)).map(([k, v]) => [k + "()", v + (v === 1 ? " arg" : " args")]).map(([a, b]) => `<div class="row between click ${state.codeSel === a.slice(0, -2) ? "sel" : ""}" data-set="codeSel=${a.slice(0, -2)}" style="cursor:pointer"><span>${a}</span><span class="muted">${b}</span></div>`).join("")}</div></div><div class="well"><b class="sec" style="font-size:10px">Values</b><div class="row between" style="font-size:11px;margin-top:6px"><span>close</span><span class="muted mono">${isPM() ? btcData().candles.at(-1)?.c != null ? pxFmt(btcData().candles.at(-1).c) : "—" : pxFmt(hlData().candles.at(-1)?.c)}</span></div><div class="cap">the last close on the live chart</div>${probaCard()}<div class="row between" style="font-size:11px;margin-top:6px"><span>rule</span>${validBadge()}</div><div class="cap">checked by the engine</div></div>${explainWell()}</div></div>`;
 }
 
 // Drawdown from a % return curve: how far below its running peak each point is.
