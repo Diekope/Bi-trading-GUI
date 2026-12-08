@@ -84,8 +84,8 @@ class TrainConfig:
     # price to compare with, so they do not use it.
     min_edge: float = 0.05
     # How the test bars are traded, as a backtest would: the Settings values.
-    tp: float = 2.0           # take profit, percent
-    sl: float = 1.0           # stop loss, percent
+    tp: float = 5.0           # take profit, percent
+    sl: float = 3.0           # stop loss, percent
     hold: int = 7             # bars a trade may run; 0 = no limit
     fee: float = 0.06         # per side, percent
     slippage: float = 0.01    # per side, percent

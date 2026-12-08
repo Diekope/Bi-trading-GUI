@@ -4,6 +4,8 @@ import { push } from "./persist.js";
 
 const KEY = "bi-trading-sandbox-paper-v1";
 export const FEE = 0.0006; // 0.06 %, the Backtest default fee. Applied per side on Hyperliquid; Polymarket bets carry none.
+// Never more than this at work in one paper account: stakes are sized on min(equity, cap) and the rest is set aside.
+export const EQUITY_CAP = 10000;
 const fresh = () => ({ cash: { Polymarket: 1000, Hyperliquid: 10000 }, start: { Polymarket: 1000, Hyperliquid: 10000 }, positions: [], history: [], curve: [], seq: 1 });
 const store = () => { try { return typeof localStorage === "undefined" ? null : localStorage; } catch { return null; } };
 function load() { try { const j = JSON.parse(store()?.getItem(KEY) || "null"); if (j && j.cash && Array.isArray(j.positions)) return j; } catch { /* corrupt: start over */ } return fresh(); }
@@ -60,6 +62,25 @@ export const equity = (feed, venue) => {
   const vs = venue ? [venue] : ["Polymarket", "Hyperliquid"];
   return vs.reduce((a, v) => a + P.cash[v] + P.positions.filter((p) => p.venue === v).reduce((s, p) => s + valueOf(feed, p), 0), 0);
 };
+// The equity at work (each venue capped) and what is set aside above the cap.
+export const working = (feed, venue) => (venue ? [venue] : ["Polymarket", "Hyperliquid"]).reduce((a, v) => a + Math.min(equity(feed, v), EQUITY_CAP), 0);
+export const banked = (feed, venue) => equity(feed, venue) - working(feed, venue);
+
+// The same figure as engine.stats.daily_sharpe: daily profit over the money at work that morning, every UTC day from
+// the first trade to `now` (0 on a quiet day), annualised by sqrt(365). null under 7 days.
+export const MIN_SHARPE_DAYS = 7;
+export function sharpeOf(trades, capital, cap = EQUITY_CAP, now = Date.now()) {
+  if (!trades.length || !(capital > 0)) return { value: null, days: 0 };
+  const day = (t) => Math.floor(t / 86400000), first = Math.min(...trades.map((t) => day(t.closedAt))), days = day(now) - first + 1;
+  if (days < MIN_SHARPE_DAYS) return { value: null, days };
+  const daily = new Array(days).fill(0);
+  for (const t of trades) daily[Math.min(days - 1, day(t.closedAt) - first)] += t.pnl;
+  let book = capital;
+  const r = daily.map((pnl) => { const base = Math.min(book, cap); book += pnl; return base > 0 ? pnl / base : 0; });
+  const mean = r.reduce((a, x) => a + x, 0) / days, sd = Math.sqrt(r.reduce((a, x) => a + (x - mean) ** 2, 0) / (days - 1));
+  return { value: sd > 1e-12 ? (mean / sd) * Math.sqrt(365) : null, days };
+}
+
 export const startEquity = (venue) => (venue ? P.start[venue] : P.start.Polymarket + P.start.Hyperliquid);
 export function dayPnl(feed, venue) {
   const d = new Date(); d.setHours(0, 0, 0, 0);

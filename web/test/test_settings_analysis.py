@@ -55,7 +55,7 @@ class Settings(unittest.TestCase):
         self.assertEqual(got["sl"], 100.0)            # clamped to its range
         self.assertEqual(got["timeframe"], "1m")      # not a choice: back to the default
         self.assertEqual(got["hold"], 12)
-        self.assertEqual(settings_api.save_backtest({"reset": True})["tp"], 2.0)
+        self.assertEqual(settings_api.save_backtest({"reset": True})["tp"], 5.0)
 
     def test_general_start_page(self):
         self.assertEqual(settings_api.save_general({"start_page": "ml"})["start_page"], "ml")

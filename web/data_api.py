@@ -25,7 +25,7 @@ from pathlib import Path
 import numpy as np
 
 from bi_trading.data import candles
-from bi_trading.engine.stats import bars_per_year
+from bi_trading.engine.stats import daily_sharpe
 from bi_trading.state import runs
 
 MAX_POINTS = 600
@@ -134,8 +134,7 @@ def _stats_from(item, trades: list, strategy: list[float], random: list[float]) 
     eq = np.asarray(strategy or [cap], dtype=float)
     peak = np.maximum.accumulate(eq)
     dd = (eq / peak - 1) * 100
-    steps = np.diff(eq) / eq[:-1] if len(eq) > 1 else np.zeros(0)
-    sharpe = float(steps.mean() / steps.std() * np.sqrt(bars_per_year(item.resolution))) if len(steps) > 1 and steps.std() > 0 else 0.0
+    sharpe = daily_sharpe([int(t[3]) for t in trades], [float(t[8]) for t in trades], int(trades[0][0]), int(trades[-1][3]), cap, 10_000) if trades else None
     results = [float(t[6]) for t in trades]
     streak = 0
     for r in reversed(results):
@@ -149,7 +148,8 @@ def _stats_from(item, trades: list, strategy: list[float], random: list[float]) 
     return {
         "equity": float(eq[-1]), "pnlPct": float((eq[-1] / cap - 1) * 100), "drawdown": float(dd[-1]), "maxDD": float(dd.min()),
         "maxGain": float(max(results) * 100) if results else 0.0, "trades": len(trades), "winRate": wins / len(trades) if trades else 0.0,
-        "fees": float(sum(float(t[10]) for t in trades)), "sharpe": sharpe, "exposure": 0.0, "streak": streak,
+        "fees": float(sum(float(t[10]) for t in trades)), "sharpe": sharpe,
+        "avg": float(sum(float(t[8]) for t in trades)) / len(trades) if trades else None, "exposure": 0.0, "streak": streak,
         "bestWin": max(results) if results else 0.0, "worstLoss": min(results) if results else 0.0,
         "randomPct": float((random[-1] / cap - 1) * 100) if random else 0.0, "holdPct": 0.0,
     }

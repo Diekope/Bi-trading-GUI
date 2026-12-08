@@ -78,6 +78,8 @@ the open (marked "est.").
 
 Buying costs the price plus the **half spread** you set; selling returns the price
 minus it; the **fee %** is taken on the stake and on a sale's proceeds.
+On the web, **Max buy price** places no bet when the fill would be dearer than it
+(0.85 by default, 0 = no limit); the desktop window has no such limit.
 
 ## Where a price is simulated
 
@@ -125,3 +127,8 @@ rules lose about the spread; only segmented rules deserve a live paper test.
     engine/binary_price.py       the fair price and its calibration
     engine/binary.py             the walk (no Qt)
     ui/strat/strat_pm.py         the window
+
+## Max equity
+
+`BinaryParams.equity_cap` (0 = none; the web sends 10000) sizes a bet on `min(equity, equity_cap)`, so profit above
+the cap is set aside instead of compounding into larger stakes. The drawdown is then taken over the money at work.

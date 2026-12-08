@@ -58,6 +58,14 @@ def test_the_spread_makes_a_buy_dearer() -> None:
     assert result.trades[0].entry_price == pytest.approx(0.52)
 
 
+def test_a_fill_dearer_than_the_max_price_places_no_bet() -> None:
+    row = _row(0, 1, prices=(0.84, 0.84, 0.84, 0.84, 0.84))
+    for spread, bets in ((0.01, 1), (0.02, 0)):
+        params = binary.BinaryParams(1_000.0, 10.0, half_spread=spread, max_price=0.85)
+        result = binary.run_binary(_candles(1), [row], _rule("minute == 1"), None, params)
+        assert len(result.trades) == bets
+
+
 def test_the_exit_rule_cashes_out_early_at_the_bid() -> None:
     # price jumps to 0.8 from minute 2; exit when the bet is up 20%
     row = _row(0, 0, (0.5, 0.5, 0.8, 0.8, 0.8))
@@ -178,3 +186,29 @@ def test_price_age_is_the_seconds_since_the_sample_the_price_comes_from() -> Non
     assert set(binary.build_frame(_candles(1, [100.0] * 5), []).columns["price_age"]) == {300.0}
     rule = _rule("minute == 2 and price_age <= 60")
     assert not binary.run_binary(_candles(1, [100.0] * 5), [row], rule, None, P).trades
+
+
+def test_profit_above_the_equity_cap_never_raises_a_stake() -> None:
+    bars = _candles(4)
+    history = [_row(i, 1) for i in range(4)]          # four winning UP bets at 50 c
+    params = binary.BinaryParams(1_000.0, 10.0, half_spread=0.0, equity_cap=1_000.0)
+    result = binary.run_binary(bars, history, _rule("minute >= 1"), None, params)
+    assert [t.stake for t in result.trades] == [100.0] * 4
+    assert result.final_equity == pytest.approx(1_400.0)
+
+
+def test_the_daily_sharpe_counts_quiet_days_and_needs_a_week() -> None:
+    from bi_trading.engine import stats
+
+    day = stats.DAY_MS
+    assert stats.daily_sharpe([0, day], [10.0, -5.0], 0, 5 * day, 1_000.0) is None
+    value = stats.daily_sharpe([0, day], [10.0, -5.0], 0, 6 * day, 1_000.0, 1_000.0)
+    daily = np.array([0.01, -0.005, 0, 0, 0, 0, 0])
+    assert value == pytest.approx(daily.mean() / daily.std(ddof=1) * 365**0.5)
+
+
+def test_a_drawdown_is_measured_on_the_money_at_work() -> None:
+    from bi_trading.engine import stats
+
+    falls = stats.capped_drawdowns([1_000.0, 5_000.0, 4_500.0], 1_000.0, 1_000.0)
+    assert falls.min() == pytest.approx(-0.5)         # 500 lost of the 1,000 at work, not of 5,000

@@ -59,7 +59,7 @@ function buildConfig() {
     spec, features: chosenFeatures(), custom: {}, target: String(f("mlTarget", "Direction (up / down)")).includes("flat") ? "ternary" : "binary",
     horizon: Math.max(1, Math.round(n("mlHor", 5))), min_move: n("mlMove", 0.1), split: [0.6, 0.2], timeframe: f("mlTf", "5m"),
     auto_tune: !!X.state.mlTune, walk_forward: !!X.state.mlWf, retrain_days: Math.max(1, Math.round(n("mlRetrain", 7))),
-    up: n("mlUp", 0.6), down: n("mlDown", 0.4), min_edge: n("mlEdge", 0.05), tp: n("mlTp", 2), sl: n("mlSl", 1),
+    up: n("mlUp", 0.6), down: n("mlDown", 0.4), min_edge: n("mlEdge", 0.05), tp: n("mlTp", 5), sl: n("mlSl", 3),
     hold: Math.max(0, Math.round(n("mlHoldBars", 7))), fee: n("mlFee", 0.06), holdout: Math.min(0.5, Math.max(0, n("mlHold", 15) / 100)),
   };
 }
@@ -75,7 +75,7 @@ async function poll(id) {
   }
 }
 
-const ruleSig = () => JSON.stringify([n("mlUp", 0.6), n("mlDown", 0.4), n("mlTp", 2), n("mlSl", 1), n("mlHoldBars", 7), n("mlEdge", 0.05)]);
+const ruleSig = () => JSON.stringify([n("mlUp", 0.6), n("mlDown", 0.4), n("mlTp", 5), n("mlSl", 3), n("mlHoldBars", 7), n("mlEdge", 0.05)]);
 let ruleTimer = 0;
 function ruleLater() {
   if (!M.res || !M.job?.id || M.job.state !== "done") return;
@@ -84,7 +84,7 @@ function ruleLater() {
   clearTimeout(ruleTimer);
   ruleTimer = setTimeout(async () => {
     M.rule = { ...(M.rule || {}), busy: sig };
-    try { const r = await api("/api/ml/rule", { id: M.job.id, up: n("mlUp", 0.6), down: n("mlDown", 0.4), tp: n("mlTp", 2), sl: n("mlSl", 1), hold: n("mlHoldBars", 7), minEdge: n("mlEdge", 0.05) }); if (M.rule?.busy === sig) M.rule = { ...r, sig }; }
+    try { const r = await api("/api/ml/rule", { id: M.job.id, up: n("mlUp", 0.6), down: n("mlDown", 0.4), tp: n("mlTp", 5), sl: n("mlSl", 3), hold: n("mlHoldBars", 7), minEdge: n("mlEdge", 0.05) }); if (M.rule?.busy === sig) M.rule = { ...r, sig }; }
     catch (e) { if (M.rule?.busy === sig) M.rule = { sig, err: e.message }; }
     X.rerender();
   }, 400);
@@ -94,7 +94,7 @@ const shownRule = () => (M.rule && !M.rule.err && M.rule.sig === ruleSig() ? M.r
 async function ensureSaved(toast) {
   if (M.saved) return M.saved;
   if (!M.res || !M.job?.id) throw new Error("train a model first");
-  const r = await api("/api/ml/save", { id: M.job.id, name: modelName(), up: n("mlUp", 0.6), down: n("mlDown", 0.4), minEdge: n("mlEdge", 0.05), tp: n("mlTp", 2), sl: n("mlSl", 1), hold: n("mlHoldBars", 7) });
+  const r = await api("/api/ml/save", { id: M.job.id, name: modelName(), up: n("mlUp", 0.6), down: n("mlDown", 0.4), minEdge: n("mlEdge", 0.05), tp: n("mlTp", 5), sl: n("mlSl", 3), hold: n("mlHoldBars", 7) });
   M.saved = r.saved; await loadMl(true); toast(`Saved model "${r.saved}".`);
   return r.saved;
 }
@@ -207,7 +207,7 @@ export function mlHtml() {
       <div class="row">${X.ck("Auto-tune", !!X.state.mlTune, "mlTune")}<button class="btn accent" style="flex:1" data-act="ml-train" ${running || warn && !M.opts.backend.sklearn ? "disabled" : ""}>${running ? "Training…" : "Train model"}</button><button class="btn" data-act="ml-stop" ${running ? "" : "disabled"}>Stop</button></div>${bar}</section>
     <section class="card" style="gap:8px;min-height:0;overflow:auto"><b class="sec">Trading rule</b><span class="cap">The model outputs <span class="chip" style="color:#8d93f0;cursor:default">model_p</span> = P(up). It also appears as a block in the Formula builder.</span>
       <div class="grid g2" style="gap:8px">${num("Bet UP / Long if P(up) ≥", "mlUp", 0.6)}${num("Bet DOWN / Short if P(up) ≤", "mlDown", 0.4)}${pm ? num("Min edge vs market price", "mlEdge", 0.05) : num("Max hold (bars, 0 = none)", "mlHoldBars", 7)}${num("Retrain every (days)", "mlRetrain", 7)}</div>
-      <div class="grid g3" style="gap:8px">${num("TP %", "mlTp", 2)}${num("SL %", "mlSl", 1)}${num("Fee % per side", "mlFee", 0.06)}</div>${X.ck("Walk-forward retraining", !!X.state.mlWf, "mlWf")}
+      <div class="grid g3" style="gap:8px">${num("TP %", "mlTp", 5)}${num("SL %", "mlSl", 3)}${num("Fee % per side", "mlFee", 0.06)}</div>${X.ck("Walk-forward retraining", !!X.state.mlWf, "mlWf")}
       <b class="sec" style="font-size:10px;color:var(--muted);border-top:1px solid var(--border);padding-top:8px">On the test set</b>
       ${[["Signals", rule ? X.n0(rule.signals) : "—"], ["Hit rate", rule ? pct(rule.hitRate) : "—"], ["Strategy return", rule ? sgn(rule.strategyReturn) : "—"], ["Buy & hold", rule ? sgn(rule.holdReturn) : "—"], ["Period", r ? `${day(r.testStart)} → ${day(r.testEnd)}` : "—"]].map(([k, v]) => `<div class="row between cap"><span>${k}</span><span>${v}</span></div>`).join("")}
       ${M.rule?.err ? `<span class="cap down">${X.esc(M.rule.err)}</span>` : ""}<span class="grow"></span>
@@ -332,17 +332,22 @@ export function openArch(name) {
 
 // -- Polymarket Live: the model's call on the current window ----------------------
 
-export function liveModelCard(d) {
+// `fair` is the fair P(UP), null until it has been read.
+export function liveModelCard(d, fair) {
   loadMl();
   const L = M.live, models = savedModels(), five = models.filter((m) => m.horizon != null);
   if (!L.model && models.length) L.model = X.state.liveModel ?? "";
   if (L.model && d.live) liveTick(d);
   const c = L.model ? L.data : null, up = d.up.ask, dn = d.down.ask;
-  const edge = c?.p == null ? null : c.side === "down" ? 1 - c.p - (dn ?? 1) : c.p - (up ?? 1);
+  // with no model picked, the edge is the fair price's: its better side against that side's ask
+  const byFair = !L.model && fair != null && up != null && dn != null, fairDown = byFair && 1 - fair - dn > fair - up;
+  const edge = byFair ? (fairDown ? 1 - fair - dn : fair - up) : c?.p == null ? null : c.side === "down" ? 1 - c.p - (dn ?? 1) : c.p - (up ?? 1);
+  const pc = (v) => (v * 100).toFixed(1) + "%";
+  const middle = `<div class="cap">Fair price (UP)</div><b class="mono" style="font-size:18px">${fair == null ? "—" : pc(fair)}</b>${fair == null ? "" : ` <span class="cap">DOWN ${pc(1 - fair)}</span>`}`;
   const cents = (v) => (v == null ? "—" : `${v >= 0 ? "+" : ""}${(v * 100).toFixed(1)}¢`);
   const note = !L.model ? "Pick a saved model to score the live window." : !c ? "reading the model…" : c.reason ? c.reason : c.side ? `bets ${c.side.toUpperCase()} (edge ${cents(c.edge)} ≥ min ${(c.minEdge * 100).toFixed(0)}¢)` : `no bet: ${c.why || "—"}`;
   return `<div class="row" style="gap:8px"><label class="f" style="flex:1">Model<select data-pickstr="liveModel" style="font-family:var(--ui)"><option value="">none</option>${five.map((m) => `<option ${L.model === m.name ? "selected" : ""}>${X.esc(m.name)}</option>`).join("")}</select></label><span class="cap" style="flex:2;align-self:end;line-height:1.4">${X.esc(note)}</span></div>
-  <div class="grid g3" style="gap:8px"><div class="well"><div class="cap">Model P(up)${c?.p != null ? ` · ${c.timeframe} × ${c.horizon}` : ""}</div><b class="mono" style="font-size:18px">${c?.p == null ? "—" : c.p.toFixed(2)}</b></div><div class="well"><div class="cap">Market UP ask</div><b class="mono" style="font-size:18px">${up == null ? "—" : Math.round(up * 100) + "¢"}</b></div><div class="well"><div class="cap">Edge${c?.side === "down" ? " (DOWN)" : ""}</div><b class="mono ${edge != null && edge >= 0 ? "up" : "down"}" style="font-size:18px">${cents(edge)}</b></div></div>`;
+  <div class="grid g3" style="gap:8px"><div class="well"><div class="cap">Model P(up)${c?.p != null ? ` · ${c.timeframe} × ${c.horizon}` : ""}</div><b class="mono" style="font-size:18px">${c?.p == null ? "—" : c.p.toFixed(2)}</b></div><div class="well">${middle}</div><div class="well"><div class="cap">${byFair ? `Edge vs fair (${fairDown ? "DOWN" : "UP"})` : `Edge${c?.side === "down" ? " (DOWN)" : ""}`}</div><b class="mono ${edge != null && edge >= 0 ? "up" : "down"}" style="font-size:18px">${cents(edge)}</b></div></div>`;
 }
 async function liveTick(d) {
   const L = M.live;

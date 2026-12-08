@@ -23,7 +23,7 @@ from datetime import UTC, datetime
 import numpy as np
 
 from bi_trading.data import candles
-from bi_trading.engine import binary
+from bi_trading.engine import binary, stats
 from bi_trading.engine.formula import (
     ENTRY_FIELDS,
     EXIT_FIELDS,
@@ -196,6 +196,22 @@ def check_rule(body: dict) -> dict:
     return {"ok": True, "fields": list(fields)}
 
 
+EQUITY_CAP = 10_000.0   # the web never puts more than this to work unless the page says otherwise (0 = none)
+
+
+def equity_cap(body: dict) -> float:
+    return _num(body, "equity_cap", EQUITY_CAP, 0, 1e12)
+
+
+def _capped(capital: float, cap: float) -> float:
+    return min(capital, cap) if cap > 0 else capital
+
+
+def _split(total: float, cap: float) -> tuple[float, float]:
+    """(equity at work, set aside)."""
+    return (_capped(total, cap), max(0.0, total - cap) if cap > 0 else 0.0)
+
+
 def _hl_setup(body: dict):
     """Rules, money and bars of a Hyperliquid-style run, as both the run and the sweep need them."""
     tf = str(body.get("timeframe") or "1m")
@@ -210,8 +226,8 @@ def _hl_setup(body: dict):
     exit_ = _rule(exit_text, EXIT_FIELDS, EXIT_FUNCTIONS, what="exit")
     short_entry = _rule(body.get("short_entry"), ENTRY_FIELDS, what="second entry")
     short = body.get("side") == "short"
-    tp, sl = _num(body, "tp", 2.0, 0, 1000), _num(body, "sl", 1.0, 0, 100)
-    capital = _num(body, "capital", 10_000, 1)
+    tp, sl = _num(body, "tp", 5.0, 0, 1000), _num(body, "sl", 3.0, 0, 100)
+    capital = _capped(_num(body, "capital", 10_000, 1), equity_cap(body))
     fee = _num(body, "fee_pct", FEE * 100, 0, 10) / 100
     first, last = _span(body)
     c = resample(load_candles(first, last), TF_MINUTES[tf])
@@ -231,24 +247,22 @@ def _hl_setup(body: dict):
 def run_hyperliquid(body: dict) -> dict:
     tf, entry, exit_text, exit_, short_entry, short, tp, sl, capital, fee, c, n, bars = _hl_setup(body)
     report = backtest(bars, entry, exit_, tp=tp, sl=sl, capital=capital, fee=fee,
-                      short=short, short_entry=short_entry)
+                      short=short, short_entry=short_entry, equity_cap=equity_cap(body))
 
     # The trade list: walk once more with the same entries, keeping each trade.
     closes = c["close"].tolist()
     signals = set(entry_signals(entry, bars, ENTRY_FIELDS))
     shorting = set(entry_signals(short_entry, bars, ENTRY_FIELDS)) if short_entry is not None and not short else None
-    _, results, reasons, _ = _walk(closes, signals, exit_, tp, sl, capital, fee, short, shorting, SLIPPAGE)
+    _, results, reasons, _ = _walk(closes, signals, exit_, tp, sl, capital, fee, short, shorting, SLIPPAGE, equity_cap(body))
     rows = [{"n": i + 1, "pnl": round(r * 100, 3), "reason": reasons[i] if i < len(reasons) else ""}
             for i, r in enumerate(results)]
 
     eq = report.strategy
-    peak, dd = eq[0] if eq else capital, 0.0
-    ddc = []
-    for v in eq:
-        peak = max(peak, v)
-        d = (v / peak - 1) * 100 if peak else 0
-        dd = min(dd, d)
-        ddc.append(d)
+    cap = equity_cap(body)
+    ddc = (stats.capped_drawdowns(eq, capital, cap) * 100).tolist()
+    dd = min(ddc, default=0.0)
+    stamps = c["timestamp"]
+    sharpe = stats.daily_sharpe(stamps[:len(eq)], np.diff(eq, prepend=capital), int(stamps[0]), int(stamps[-1]), capital, cap)
     pct = lambda curve: [(v / capital - 1) * 100 for v in curve]  # noqa: E731
     final = eq[-1] if eq else capital
     hist = np.histogram([r["pnl"] for r in rows], bins=40)[0].tolist() if rows else []
@@ -256,7 +270,8 @@ def run_hyperliquid(body: dict) -> dict:
         "exit": exit_text, "bars": n, "from": _iso(int(c["timestamp"][0])), "to": _iso(int(c["timestamp"][-1])), "timeframe": tf,
         "trades": report.trades, "wins": report.wins,
         "winRate": report.wins / report.trades if report.trades else 0.0,
-        "pnlPct": (final / capital - 1) * 100, "final": final, "fees": report.fees, "maxDD": dd,
+        "pnlPct": (final / capital - 1) * 100, "final": final, "sharpe": sharpe,
+        "equity": _split(final, cap)[0], "banked": _split(final, cap)[1], "fees": report.fees, "maxDD": dd,
         "randomPct": (report.random[-1] / capital - 1) * 100 if report.random else 0.0,
         "holdPct": (report.hold[-1] / capital - 1) * 100 if report.hold else 0.0,
         "reasons": [{"label": lab, "count": cnt, "share": sh} for lab, cnt, sh in report.reason_shares],
@@ -288,7 +303,9 @@ def run_polymarket_inputs(body: dict):
         fee_pct=_num(body, "fee_pct", 0, 0, 50), tp=_num(body, "tp", 0, 0, 10_000), sl=_num(body, "sl", 0, 0, 100),
         max_stake=_num(body, "max_stake", 500, 0, 1e12),
         fill_delay=int(_num(body, "fill_delay", 1, 0, 3)),   # the web fills one minute after the decision unless told otherwise
+        max_price=_num(body, "max_price", 0, 0, 0.99), equity_cap=equity_cap(body),
     )
+    params = replace(params, capital=_capped(params.capital, params.equity_cap))
     first, last = _span(body, polymarket_history.HISTORY_START_MS)
     bars = load_candles(first, last)
     if not len(bars["timestamp"]):
@@ -313,12 +330,12 @@ def run_polymarket(body: dict) -> dict:
         reasons[t.reason] = reasons.get(t.reason, 0) + 1
     total = len(result.trades) or 1
     pct = lambda curve: [(v / cap - 1) * 100 for v in curve]  # noqa: E731
-    peak, ddc = cap, []
-    for v in result.window_equity:
-        peak = max(peak, v)
-        ddc.append((v / peak - 1) * 100 if peak else 0)
+    ddc = (stats.capped_drawdowns(result.window_equity, cap, params.equity_cap) * 100).tolist()
+    sharpe = stats.daily_sharpe([t.start_ms for t in result.trades], [t.pnl for t in result.trades],
+                                first, last, cap, params.equity_cap)
     return {
-        **figures(result), "markets": result.windows, "realMarkets": result.real_windows,
+        **figures(result), "sharpe": sharpe, "equity": _split(result.final_equity, params.equity_cap)[0],
+        "banked": _split(result.final_equity, params.equity_cap)[1], "markets": result.windows, "realMarkets": result.real_windows,
         "early": result.early, "settled": len(result.trades) - result.early,
         "realEntries": sum(t.real_price for t in result.trades),
         "estimated": sum(t.estimated_outcome for t in result.trades),
@@ -376,11 +393,8 @@ def sweep(body: dict) -> dict:
         shorting = set(entry_signals(short_entry, bars, ENTRY_FIELDS)) if short_entry is not None and not short else None
         for sl_v in sls:
             for tp_v in tps:
-                eq, results, _, _ = _walk(closes, signals, exit_, tp_v, sl_v, capital, fee, short, shorting, SLIPPAGE)
-                peak, dd = capital, 0.0
-                for v in eq:
-                    peak = max(peak, v)
-                    dd = min(dd, (v / peak - 1) * 100 if peak else 0)
+                eq, results, _, _ = _walk(closes, signals, exit_, tp_v, sl_v, capital, fee, short, shorting, SLIPPAGE, equity_cap(body))
+                dd = float(min(stats.capped_drawdowns(eq, capital, equity_cap(body)), default=0.0)) * 100
                 cells.append({"tp": tp_v, "sl": sl_v, "pnlPct": ((eq[-1] if eq else capital) / capital - 1) * 100,
                               "trades": len(results), "winRate": sum(r > 0 for r in results) / len(results) if results else 0.0,
                               "maxDD": dd})
@@ -403,7 +417,7 @@ def delete_strategy(body: dict) -> dict:
 
 PLAYS: dict[str, dict] = {}
 MAX_PLAYS = 4
-PLAY_TFS = ("1m", "3m", "5m", "15m", "30m", "1h")
+PLAY_TFS = ("1m", "3m", "5m", "15m", "30m", "1h", "4h")
 
 
 def _play(body: dict) -> dict:
@@ -436,7 +450,7 @@ def pm_play_start(body: dict) -> dict:
     bars, history, entry, exit_, params, down = run_polymarket_inputs(body)
     base = {side: binary.always_side(bars, history, side, params) for side in ("up", "down")}
     p = {"pm": True, "cond": threading.Condition(), "budget": 0, "res": None, "n": 0, "done": False, "stop": False, "err": "",
-         "base": base, "meta": {"capital": params.capital, "halfSpread": params.half_spread * 100,
+         "base": base, "meta": {"capital": params.capital, "cap": params.equity_cap, "startMs": int(bars["timestamp"][0]), "halfSpread": params.half_spread * 100,
                                 "from": _iso(int(bars["timestamp"][0])), "to": _iso(int(bars["timestamp"][-1]))}}
 
     def paced(result) -> None:
@@ -483,12 +497,8 @@ def _pm_snapshot(p: dict, body: dict) -> dict:
     trades = list(r.trades)
     pct = lambda curve: [(v / cap - 1) * 100 for v in curve]  # noqa: E731
     eq = list(r.window_equity)
-    peak, dd, ddc = cap, 0.0, []
-    for v in eq:
-        peak = max(peak, v)
-        d = (v / peak - 1) * 100 if peak else 0
-        dd = min(dd, d)
-        ddc.append(d)
+    ddc = (stats.capped_drawdowns(eq, cap, meta["cap"]) * 100).tolist()
+    dd = min(ddc, default=0.0)
     reasons: dict[str, int] = {}
     for t in trades:
         reasons[t.reason] = reasons.get(t.reason, 0) + 1
@@ -499,7 +509,10 @@ def _pm_snapshot(p: dict, body: dict) -> dict:
     return {
         "pm": True, "index": n, "total": r.windows, "done": p["done"], **meta,
         "stats": {"bets": len(trades), "markets": n, "winRate": sum(t.won for t in trades) / len(trades) if trades else 0.0,
-                  "roi": pnl / staked if staked else 0.0, "pnl": pnl, "staked": staked, "equity": eq[-1], "maxDD": dd,
+                  "roi": pnl / staked if staked else 0.0, "pnl": pnl, "staked": staked, "maxDD": dd,
+                  "equity": _split(eq[-1], meta["cap"])[0], "banked": _split(eq[-1], meta["cap"])[1],
+                  "sharpe": stats.daily_sharpe([t.start_ms for t in trades], [t.pnl for t in trades], meta["startMs"],
+                                               meta["startMs"] + n * 300_000 - 1, cap, meta["cap"]),
                   "early": sum(1 for t in trades if t.exit_minute < binary.STEPS),
                   "realEntries": sum(t.real_price for t in trades), "estimated": sum(t.estimated_outcome for t in trades),
                   # How well the share price called the outcome: the mean squared gap between the price paid for a side and
@@ -566,12 +579,16 @@ def play_start(body: dict) -> dict:
     if not years:
         raise ApiError(f"no candles on disk for {y0}–{y1} (looked in {candles.candles_dir()})")
     params = _walk_params(body)
+    cap = equity_cap(body)
+    if cap > 0:
+        params["initial_capital"] = min(params["initial_capital"], cap)
+        params["cash"] = min(params["cash"], cap)
     side = "both" if short_entry is not None and body.get("side") != "short" else ("short" if body.get("side") == "short" else "long")
     model = str(body.get("model") or "").strip()
     session = build_session(years, params, "formula", tf, entry_formula=entry, exit_formula=exit_,
                             side=side, short_entry_formula=short_entry, model=model)
     pid = _keep({"s": session, "lock": threading.Lock(),
-                 "meta": {"years": [y0, y1], "timeframe": tf, "exit": exit_text, "capital": params["initial_capital"],
+                 "meta": {"years": [y0, y1], "timeframe": tf, "exit": exit_text, "capital": params["initial_capital"], "cap": cap,
                           "entry": str(body.get("entry") or ""), "short_entry": str(body.get("short_entry") or ""),
                           "side": side, "model": model, "strategy": str(body.get("strategy") or ""), "params": params}})
     return {"id": pid, **_snapshot(PLAYS[pid], body)}
@@ -619,9 +636,10 @@ def _snapshot(p: dict, body: dict) -> dict:
         "candles": [[c.stamp, c.open, c.high, c.low, c.close, c.volume] for c in recent],
         "markers": markers,
         "stats": {
-            "equity": play.equity, "pnlPct": (play.equity / cap - 1) * 100, "drawdown": play.drawdown() * 100,
+            "equity": _split(play.equity, meta["cap"])[0], "banked": _split(play.equity, meta["cap"])[1], "pnlPct": (play.equity / cap - 1) * 100, "drawdown": play.drawdown() * 100,
             "maxDD": -abs(play.max_drawdown) * 100, "maxGain": play.max_gain * 100, "trades": play.trades,
-            "winRate": play.win_rate, "fees": play.fees, "sharpe": play.sharpe, "exposure": play.exposure,
+            "winRate": play.win_rate, "fees": play.fees, "avg": sum(t[8] for t in log) / len(log) if log else None, "sharpe": stats.daily_sharpe([t[3] for t in log], [t[8] for t in log], recent[-1].stamp - (play.index - 1) * play.step_ms,
+                                        recent[-1].stamp, cap, meta["cap"]) if recent else None, "exposure": play.exposure,
             "streak": play.streak, "bestWin": play.best_win, "worstLoss": play.worst_loss,
             "randomPct": (s.random.equity / cap - 1) * 100, "holdPct": (s.buy_and_hold() / cap - 1) * 100,
         },

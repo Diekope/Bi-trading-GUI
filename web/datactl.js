@@ -370,14 +370,14 @@ async function keyAct(a, render, toast) {
 // -- The armed strategy: its rule read on the live bar, and Auto-bet / Auto-trade (PAPER only) ----------------
 
 import { events } from "./feeds.js";
-import { placePM, placeHL, P, dayPnl, equity, save } from "./paper.js";
+import { placePM, placeHL, P, dayPnl, working, save } from "./paper.js";
 
 // The stake of a Polymarket bet, manual or automatic: a fixed amount, or a percent of the capital (paper: the paper
 // equity; real: the account's free cash). The backtest has its own "Stake % of equity" (pmStake).
 export function pmStake() {
   const v = Number(f("pmLiveStake", 20)) || 0;
   if (!String(f("pmStakeMode", "$")).startsWith("%")) return v;
-  const base = X.state.live ? LB.pm?.free : equity(X.feed, "Polymarket");
+  const base = X.state.live ? LB.pm?.free : working(X.feed, "Polymarket");
   return base > 0 ? Math.floor(base * v) / 100 : 0;
 }
 export function stakeBox(style) {
@@ -393,7 +393,23 @@ export function paperGuard(venue, stake) {
   if (L.daily > 0 && dayPnl(X.feed) <= -L.daily) return { error: `Daily loss limit reached (-$${L.daily}): no new paper orders today. Change it in Settings.` };
   return { stake: venue === "Polymarket" && L.maxStake > 0 ? Math.min(stake, L.maxStake) : stake };
 }
-const armed = () => { const s = X.strategies[X.state.strat]; return s && s.venue === X.V() && ((s.entry ?? "").trim() || (s.short_entry ?? "").trim()) ? s : null; };
+// The Live screen's own choice of strategy, per venue, kept across reloads. The Builder and the Backtest have another
+// (`state.strat`): opening or trying a strategy there must not change what is armed here.
+const PICK_KEY = "bi-trading-sandbox-live-strategy-v1";
+let picks = {}; try { picks = JSON.parse(localStorage.getItem(PICK_KEY) || "{}"); } catch { picks = {}; }
+const defaults = {};                          // what is armed until a choice is made; not stored
+const savedName = (s) => s._orig?.name ?? s.name;      // a rename typed in the Builder counts once it is saved
+export function setLiveStrategy(name, venue) { picks[venue] = name; try { localStorage.setItem(PICK_KEY, JSON.stringify(picks)); } catch { /* storage blocked */ } }
+export function renameLiveStrategy(old, name, venue) { if (picks[venue] === old) setLiveStrategy(name, venue); if (defaults[venue] === old) defaults[venue] = name; }
+export function liveStrategy() {
+  const venue = X.V(), mine = X.strategies.filter((s) => s.venue === venue), want = picks[venue] ?? defaults[venue];
+  // a chosen strategy that is gone arms nothing: never another one in its place
+  if (want != null) return mine.find((s) => savedName(s) === want) ?? null;
+  const saved = mine.filter((s) => s.saved), first = saved.find((s) => s.name === "Greg") ?? saved[0];
+  if (first) defaults[venue] = savedName(first);
+  return first ?? null;
+}
+const armed = () => { const s = liveStrategy(); return s && ((s.entry ?? "").trim() || (s.short_entry ?? "").trim()) ? s : null; };
 function ruleBody(s) {
   const pm = X.isPM();
   const body = { venue: pm ? "Polymarket" : "Hyperliquid", timeframe: s.tf || "1m", entry: s.entry ?? "", short_entry: pm ? (s.short_entry ?? "") : "", model: s.model ?? "" };
@@ -406,9 +422,24 @@ function ruleBody(s) {
   const second = X.state.readMode !== "Closed candle", forming = second && (Date.now() - d.startMs) % 60000 >= 1500;
   return { ...body, forming, up_price: d.up.ask, down_price: d.down.ask, minute: Math.min(4, Math.max(1, minute)), seconds_left: secs, windowStart: d.startMs, _slug: d.slug, _early: minute < 1 };
 }
+// -- the fair price, live: P(UP) as the rules read it (`fair`) ----------------------------------------------
+export const FAIR = { slug: "", value: null, busy: false };
+function fairTick() {
+  if (FAIR.busy || X.state.venue === "Hyperliquid") return;
+  const d = X.pmData(); if (!d.live) { FAIR.value = null; return; }
+  if (FAIR.slug !== d.slug) Object.assign(FAIR, { slug: d.slug, value: null });
+  const elapsed = (Date.now() - d.startMs) / 1000; if (elapsed < 0 || elapsed >= 300) { FAIR.value = null; return; }
+  FAIR.busy = true;
+  // fair reads Bitcoin only, so a side with nothing on offer must not blank it: no rule is sent, the 0s are unread.
+  api("/api/rule/now", { venue: "Polymarket", up_price: d.up.ask ?? 0, down_price: d.down.ask ?? 0, minute: Math.min(4, Math.max(1, Math.floor(elapsed / 60))), seconds_left: Math.max(0, Math.round(300 - elapsed)), windowStart: d.startMs, forming: true })
+    .then((r) => { if (FAIR.slug === d.slug) FAIR.value = r.fair ?? null; })
+    .catch(() => { FAIR.value = null; })       // a dash, never a number that has stopped moving
+    .finally(() => { FAIR.busy = false; X.rerender(); });
+}
 export const autoStrategy = () => (X.state.autobet && X.state.venue !== "Both" ? armed()?.name ?? null : null);
 // Runs on every screen, not only on Live: a strategy left armed keeps betting while another page is open.
 export function autoTick() {
+  fairTick();
   if (X.state.venue === "Both") return;
   const s = armed(); if (!s) { AU.res = null; return; }
   if (AU.busy || Date.now() - AU.at < (X.state.readMode === "Closed candle" ? 5000 : 900)) return;
@@ -424,6 +455,7 @@ function fire(s, r, slug) {
   const f = X.state.form, feed = X.feed, pm = X.isPM();
   if (pm) {
     const key = `${slug}`; if (AU.fired[key]) return;
+    if ([...P.positions, ...P.history].some((x) => x.slug === slug && x.strat === s.name)) return;   // already bet on this market, before a reload
     const side = r.entry?.truth ? "UP" : r.short_entry?.truth ? "DOWN" : null; if (!side) return;
     const g = paperGuard("Polymarket", pmStake()); if (g.error) { X.toast(g.error, true); AU.fired[key] = 1; return; }
     const res = placePM(feed, side, g.stake); AU.fired[key] = 1;
@@ -435,7 +467,7 @@ function fire(s, r, slug) {
     if (!res?.truth || was) continue;                                    // act on the rule turning true, not on every poll while it stays true
     if (P.positions.some((p) => p.venue === "Hyperliquid" && p.coin === feed.hl.coin)) continue;
     const g = paperGuard("Hyperliquid", Number(f.hlSize ?? 100)); if (g.error) { X.toast(g.error, true); continue; }
-    const out = placeHL(feed, { coin: feed.hl.coin, side, margin: g.stake, lev: Number(f.hlLev ?? 5), tp: Number(f.hlTp ?? 2) || 0, sl: Number(f.hlSl ?? 1) || 0, trail: Number(f.hlTrail) || 0 });
+    const out = placeHL(feed, { coin: feed.hl.coin, side, margin: g.stake, lev: Number(f.hlLev ?? 5), tp: Number(f.hlTp ?? 5) || 0, sl: Number(f.hlSl ?? 3) || 0, trail: Number(f.hlTrail) || 0 });
     if (out.ok) { tag(s.name); X.toast(`Auto-trade: ${side} ${feed.hl.coin} (${s.name}).`); } else X.logEvent("warn", "Hyperliquid", s.name, "REJECT", `Auto-trade ${side}: ${out.error}`);
   }
 }

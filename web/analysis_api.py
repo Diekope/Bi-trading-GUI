@@ -49,7 +49,7 @@ def walkforward(body: dict) -> dict:
             part = bars[edges[k]:edges[k + 1]]
             if len(part) < 20:
                 continue
-            rep = backtest(part, entry, exit_, tp=tp, sl=sl, capital=capital, fee=fee, short=short, short_entry=short_entry)
+            rep = backtest(part, entry, exit_, tp=tp, sl=sl, capital=capital, fee=fee, short=short, short_entry=short_entry, equity_cap=E.equity_cap(body))
             final = rep.strategy[-1] if rep.strategy else capital
             out.append({"from": E._iso(part[0]["timestamp"]), "to": E._iso(part[-1]["timestamp"]), "trades": rep.trades,
                         "winRate": rep.wins / rep.trades if rep.trades else 0.0, "pnlPct": (final / capital - 1) * 100,
@@ -96,6 +96,7 @@ def rule_now(body: dict) -> dict:
         # `volume_ratio` or the candle's body false almost all the time. Unless the caller asks for the forming
         # candle (`forming`, the page reading every second), read the last closed minute instead.
         bars = bars[:-1]
+    fair_now = None                    # Polymarket only: sent back so the Live card can draw it
     if pm:
         for k in ("up_price", "down_price", "minute", "seconds_left"):
             v = body.get(k)
@@ -113,6 +114,7 @@ def rule_now(body: dict) -> dict:
             closes = np.array([b["close"] for b in bars])
             sigma = binary_price.minute_sigma(closes)[-1]
             fair = float(binary_price.fair_up(np.array([opened]), closes[-1:], np.array([sigma]), np.array([float(body["seconds_left"])]))[0])
+            fair_now = fair if fair == fair else None
             for bar in bars:
                 bar["fair"], bar["move"] = fair, (closes[-1] / opened - 1.0) * 100.0
         else:
@@ -132,6 +134,8 @@ def rule_now(body: dict) -> dict:
             bars[-1]["model_p"] = float(got["p"])
     fields = PM_ENTRY_FIELDS if pm else ENTRY_FIELDS
     out = {"note": note, "price": bars[-1]["close"], "read": read, "barAt": bars[-1]["timestamp"], "barVolume": bars[-1]["volume"]}
+    if fair_now is not None:
+        out["fair"] = fair_now
     for key in ("entry", "short_entry"):
         text = str(body.get(key) or "").strip()
         if not text:

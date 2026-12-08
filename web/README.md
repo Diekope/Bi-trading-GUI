@@ -46,7 +46,9 @@ Fonts (Inter, JetBrains Mono) are copied from `src/bi_trading/ui/assets/` into `
 - **Backtest.** History (Polymarket: a span; Hyperliquid: a start year and an end year, and a timeframe), Strategy and the value card feed the run; the Runs card lists this session's runs (click one to show it again); results, curves, drawdown, how trades end and the trade or bet table come from the engine. An empty Hyperliquid exit rule means `pnl >= tp or pnl <= -sl`, since TP and SL only act through the exit rule.
 - **Compare** has three views: Overview, Compare (the TP × SL sweep) and **Walk-forward** (`POST /api/walkforward`: the span cut in 2 to 24 consecutive periods, each run on its own, with trades, win rate and return per period).
 - **Hyperliquid value card** carries the desktop's walk settings: Slippage, Hold max, Warm-up, Dynamic TP and Reverse %, defaulting to the desktop's Backtest defaults. The Polymarket card has **Max stake per bet** (default $500, 0 = none) so a winning run cannot compound past what a market could fill, and the result shows the **Brier score** (mean squared gap between the price paid and the outcome; 0 is perfect, 0.25 a coin) with wins and losses.
-- **Fill price (Polymarket):** the price history is a few last-trade samples per market, not an executable ask. Filling at the decision minute's sample buys before the price has moved with the candle, which flatters momentum rules: on the full history "Cheap side" showed +47% a bet (+7.5M on 1,000) that way and -3.4% (a wipe-out at 5% stakes) when filled one minute later. The web fills at the next minute by default (`fill_delay`, a select in the bet value card); results are still only as good as last-trade prices, with no order-book history.
+- **Live strategy:** the Live screen keeps its own strategy for each venue (stored in the browser). Opening, editing or backtesting another one in the Builder does not change it; deleting the chosen one arms nothing.
+- **Fair price, live (Polymarket):** the middle box under the BTC chart shows the `fair` value the rules read, updated every second, in place of **Market UP ask** (the ask stays on the UP tile and the bet button). With no model picked, **Edge** is the fair price against the ask.
+- **Fill price (Polymarket):** the price history is a few last-trade samples per market, not an executable ask. Filling at the decision minute's sample buys before the price has moved with the candle, which flatters momentum rules: on the full history "Cheap side" showed +47% a bet (+7.5M on 1,000) that way and -3.4% (a wipe-out at 5% stakes) when filled one minute later. The web fills at the next minute by default (`fill_delay`, a select in the bet value card). **Max buy price** (`max_price`, 0.85 in the card, 0 = none) places no bet when the fill, spread included, is dearer; results are still only as good as last-trade prices, with no order-book history.
 - **A trade's candles:** click a row of the Trades table to open the bars around it with its entry and exit marked (`POST /api/trade/candles`).
 - **Polymarket bet stake (Live).** The stake box has a mode: a fixed `$` amount, or a `%` of the capital (a narrow select) (paper: the paper equity; LIVE: the account's free cash), with the resulting amount shown. It applies to manual and automatic bets and is separate from the backtest's "Stake % of equity".
 - **Open positions strip and background running.** The top bar lists the open positions (paper, or the live Hyperliquid account) with their PnL, and `AUTO <strategy>` while Auto-bet or Auto-trade is armed, on every screen. The auto loop and the paper settlement run on any screen, not only Live, as long as the page is open (a closed page runs nothing). Not with the venue switch on Both.
@@ -135,3 +137,20 @@ Edit here to try a layout, then port the result to the Qt code.
 
 `synth.js` holds only `strategies = []` (the page fills the list from the strategies file) and `dataGroups`, the Builder's variable lists (the Polymarket group includes `fair`, `move` and `price_age`). Nothing in it is shown as data.
 - **Code mode colours and P(up) / P(down) (Builder).** The code editor colours words as the tiles do (keywords, functions, your variables, data words, numbers, comments), by drawing the text on a layer under a transparent textarea. On Hyperliquid, the Values card has a **P(up)** box (0 to 1) and **P(down)**, always 1 - P(up); a rule that reads `model_p` or `model_p_down` is evaluated on the live candles with that P(up) and the card says whether the buy and short rules hold (`modelP` in `POST /api/rule/now`). `model_p_down` is a word of the language (`1 - model_p`, rewritten by the parser).
+
+## Max equity and Sharpe
+
+- **Max equity $** (Backtest, default 10000, 0 = none): a bet or trade is sized on `min(equity, max equity)`. What the
+  book makes above it shows as **Set aside** and never raises a stake; it still covers later losses. PnL counts both.
+  Max DD is measured on the money at work. The paper account applies the same 10000 per venue. Real LIVE orders are
+  not affected, and neither is the desktop app.
+- **Sharpe** (Builder preview, Backtest, saved runs, Live bar, paper track record): daily profit over the money at
+  work that morning, every UTC day counted, annualised by `sqrt(365)`, no risk-free rate. A dash under 7 days.
+  The Live bar counts the closed paper trades of the armed strategy.
+- The Backtest also shows the average profit per bet or trade. Hovering any figure explains it (`TIPS` in `views.js`).
+
+## Reloading the page
+
+A reload carries on: venue, form values, selected strategy, unsaved Builder text, previews, Auto-bet, and a backtest
+still walking (the server holds it; after a server restart it must be run again). It always lands on PAPER. A tab
+opened later gets the same settings with Auto-bet off. Auto-bet only runs while a page is open. See `session.js`.

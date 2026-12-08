@@ -113,8 +113,8 @@ MINUTES_PER_YEAR = 365 * 24 * 60     # BTC trades every minute of the year
 
 
 def bars_per_year(resolution: str) -> float:
-    """How many bars of `resolution` a year holds (1m, 3m, 5m, 15m, 30m, 1h)."""
-    minutes = {"1m": 1, "3m": 3, "5m": 5, "15m": 15, "30m": 30, "1h": 60}
+    """How many bars of `resolution` a year holds (1m, 3m, 5m, 15m, 30m, 1h, 4h)."""
+    minutes = {"1m": 1, "3m": 3, "5m": 5, "15m": 15, "30m": 30, "1h": 60, "4h": 240}
     return MINUTES_PER_YEAR / minutes.get(resolution, 1)
 
 
@@ -150,6 +150,48 @@ def longest_underwater(equity) -> int:
         return 0
     runs = underwater_runs(values < np.maximum.accumulate(values))
     return int(runs.max()) if runs.size else 0
+
+
+MIN_SHARPE_DAYS = 7
+DAY_MS = 86_400_000
+
+
+def daily_sharpe(stamps, pnls, start_ms: int, end_ms: int, capital: float, cap: float = 0.0) -> float | None:
+    """The yearly Sharpe of the daily results, from dollar results at their times.
+
+    Every UTC day from `start_ms` to `end_ms` counts, a day without a trade as 0. A day's
+    return is its profit over the money at work that morning: the book, or `cap` when the
+    book is larger (`cap` 0 is no cap). Annualised by the square root of 365, with no
+    risk-free rate. None under `MIN_SHARPE_DAYS` days or when the days never differ.
+    """
+    import numpy as np
+
+    first, last = int(start_ms) // DAY_MS, int(end_ms) // DAY_MS
+    days = last - first + 1
+    if days < MIN_SHARPE_DAYS or capital <= 0:
+        return None
+    index = np.clip(np.asarray(stamps, dtype=np.int64) // DAY_MS - first, 0, days - 1)
+    daily = np.bincount(index, weights=np.asarray(pnls, dtype=float), minlength=days)
+    book = capital + np.concatenate(([0.0], np.cumsum(daily)[:-1]))
+    if cap > 0:
+        book = np.minimum(book, cap)
+    returns = np.divide(daily, book, out=np.zeros(days), where=book > 0)
+    deviation = returns.std(ddof=1)
+    if not deviation > 1e-12:
+        return None
+    return float(returns.mean() / deviation * 365**0.5)
+
+
+def capped_drawdowns(curve, capital: float, cap: float = 0.0):
+    """Each point's fall from the peak so far (0 or negative), over the money at work at that peak."""
+    import numpy as np
+
+    values = np.asarray(curve, dtype=float)
+    if not values.size:
+        return values
+    peak = np.maximum.accumulate(np.maximum(values, capital))
+    base = np.minimum(peak, cap) if cap > 0 else peak
+    return np.divide(values - peak, base, out=np.zeros(values.size), where=base > 0)
 
 
 # -- what the figures survive ----------------------------------------------------

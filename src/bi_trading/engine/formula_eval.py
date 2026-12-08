@@ -1303,7 +1303,7 @@ def _exit_reason(exit_, context: dict) -> str:
 
 def _walk(
     closes, signals, exit_, tp, sl, capital, fee, short=False,
-    short_signals=None, slippage=0.0,
+    short_signals=None, slippage=0.0, equity_cap=0.0,
 ):
     """Mark-to-market equity for one set of entries, one position at a time.
 
@@ -1363,11 +1363,12 @@ def _walk(
                 )
                 quantity = 0.0
         elif cash > 0 and (index in longs) != (index in shorts):
-            fees += cash * fee
+            used = min(cash, equity_cap) if equity_cap > 0 else cash
+            fees += used * fee
             going_short = index in shorts
             fill = price * ((1.0 - slippage) if going_short else (1.0 + slippage))
-            quantity = cash * (1.0 - fee) / fill
-            cash = 0.0
+            quantity = used * (1.0 - fee) / fill
+            cash -= used
             entry_price = fill
             entry_index = index
         equity.append(cash + (worth(price) if quantity > 0 else 0.0))
@@ -1398,6 +1399,7 @@ def backtest(
     short_entry: Formula | None = None,
     slippage: float = SLIPPAGE,
     warmup: int = 0,
+    equity_cap: float = 0.0,
 ) -> Report:
     """The rule, a random-buy version of it, and buy and hold, over `bars`.
 
@@ -1420,7 +1422,7 @@ def backtest(
         else None
     )
     strategy, results, reasons, fees = _walk(
-        closes, signals, exit_, tp, sl, capital, fee, short, shorting, slippage
+        closes, signals, exit_, tp, sl, capital, fee, short, shorting, slippage, equity_cap
     )
 
     rng = random.Random(seed)
@@ -1429,7 +1431,7 @@ def backtest(
         if rng.random() < entry_chance and index >= warmup
     }
     random_curve, random_results, _, _ = _walk(
-        closes, picks, exit_, tp, sl, capital, fee, short, None, slippage
+        closes, picks, exit_, tp, sl, capital, fee, short, None, slippage, equity_cap
     )
 
     hold = [

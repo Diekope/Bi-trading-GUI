@@ -62,8 +62,8 @@ TEMPLATE = {
     "backtest": {
         "_comment": "Where a new backtest starts. sizing = balance | fixed | risk; cash is in dollars; fee is percent per side",
         "initial_capital": 10_000.0,
-        "tp": 2.0,
-        "sl": 1.0,
+        "tp": 5.0,
+        "sl": 3.0,
         "position": 10.0,
         "cash": 2_000.0,
         "fee": 0.06,
@@ -129,8 +129,8 @@ class BacktestDefaults:
     """The values a fresh backtest form starts from."""
 
     initial_capital: float = 10_000.0  # book size, in dollars
-    tp: float = 2.0                    # take profit, percent
-    sl: float = 1.0                    # stop loss, percent
+    tp: float = 5.0                    # take profit, percent
+    sl: float = 3.0                    # stop loss, percent
     position: float = 10.0             # read as `sizing` says
     cash: float = 2_000.0              # most that may sit in cash, dollars
     fee: float = 0.06                  # fee per side, percent

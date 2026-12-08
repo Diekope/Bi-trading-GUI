@@ -1,6 +1,8 @@
-import { highlight, views, state, attrName, logSelected, undoRule, openTrade, draw, normalize, latency, balances, paintAll, engAct, setSField, setRerender, setToast, setAutoRun, pan } from "./views.js";
+import { highlight, views, state, attrName, logSelected, undoRule, openTrade, draw, normalize, latency, balances, paintAll, engAct, setSField, setRerender, setToast, setAutoRun, pan, resumeWalk } from "./views.js";
+import * as session from "./session.js";
+import { strategies } from "./synth.js";
 import { mlAct, mbInput, openArch, pickLiveModel } from "./mlview.js";
-import { runAct, dlAct, pdAct, pdAuto, bkAct, pmStake, settingsAct, liveAct, liveTick, liveDay, autoTick, autoStrategy, paperGuard } from "./datactl.js";
+import { runAct, dlAct, pdAct, pdAuto, bkAct, pmStake, settingsAct, liveAct, liveTick, liveDay, autoTick, autoStrategy, paperGuard, setLiveStrategy, AU } from "./datactl.js";
 import { boot, heartbeat, E } from "./engine.js";
 import { formulaClick, formulaInput, rulesClick, rulesInput, installDnD } from "./builder.js";
 import { mergeLog, feed, events, onChange, startHL, startPM, startBinance, logEvent, restoreLog, clearLog, detectProxy, endpoints, health } from "./feeds.js";
@@ -192,7 +194,7 @@ function act(a) {
   if (guard && guard.stake !== asked) toast(`Stake cut to the Max stake: $${guard.stake}.`);
   if (a.startsWith("pm-")) { r = placePM(feed, a.slice(3), guard.stake); if (r.ok && attrName()) { r.pos.strat = attrName(); savePaper(); } }
   else if (a.startsWith("hl-")) {
-    const spec = { coin: feed.hl.coin, side: a.slice(3), margin: guard.stake, lev: Number(f.hlLev ?? 5), tp: Number(f.hlTp ?? 2) || 0, sl: Number(f.hlSl ?? 1) || 0, trail: Number(f.hlTrail) || 0 };
+    const spec = { coin: feed.hl.coin, side: a.slice(3), margin: guard.stake, lev: Number(f.hlLev ?? 5), tp: Number(f.hlTp ?? 5) || 0, sl: Number(f.hlSl ?? 3) || 0, trail: Number(f.hlTrail) || 0 };
     const limit = Number(f.hlLimit) || 0;
     r = limit > 0 ? placeLimitHL(feed, spec, limit) : placeHL(feed, spec);
   }
@@ -212,7 +214,7 @@ document.addEventListener("change", (e) => {
   if (dd.pickarch !== undefined) { openArch(e.target.value); render(); return; }
   if (dd.pickstr === "liveModel") { pickLiveModel(e.target.value); render(); return; }
   if (mbInput(e.target)) { render(); return; }
-  const f = e.target.dataset.flip; if (f) { state[f] = e.target.checked; render(); } const k = e.target.dataset.pick; if (k) { state[k] = Number(e.target.value); if (k === "strat") state.userStrat = true; render(); } const ks = e.target.dataset.pickstr; if (ks) { state[ks] = e.target.value; state.logSel = -1; render(); } });
+  const f = e.target.dataset.flip; if (f) { state[f] = e.target.checked; render(); } const lp = e.target.dataset.livepick; if (lp) { setLiveStrategy(e.target.value, lp); render(); } const k = e.target.dataset.pick; if (k) { state[k] = Number(e.target.value); if (k === "strat") state.userStrat = true; render(); } const ks = e.target.dataset.pickstr; if (ks) { state[ks] = e.target.value; state.logSel = -1; render(); } });
 document.addEventListener("scroll", (e) => { const t = e.target; if (t?.classList?.contains("code")) { const hl = t.parentElement?.querySelector(".codehl"); if (hl) { hl.scrollTop = t.scrollTop; hl.scrollLeft = t.scrollLeft; } } }, true);
 document.addEventListener("input", (e) => {
   lastInput = Date.now(); const d = e.target.dataset || {};
@@ -236,6 +238,15 @@ addEventListener("keydown", (e) => {
   if (e.altKey && ["1", "2", "3"].includes(e.key)) { state.venue = ["Polymarket", "Hyperliquid", "Both"][e.key - 1]; render(); }
 });
 onChange(schedule);
+// A reload carries on where the page was (see session.js). Nothing is written back until the strategies have loaded,
+// or the empty list of the first instant would replace the one that was selected.
+const page = { state, E, strategies, AU };
+const { saved: lastSession, sameTab } = session.load();
+session.restore(lastSession, page, sameTab);
+let sessionReady = false;
+const keepSession = () => { if (sessionReady) session.store(page); };
+addEventListener("pagehide", keepSession);
+setInterval(keepSession, 1000);
 (function frame() { paintAll(); requestAnimationFrame(frame); })();
 (async () => {
   const proxied = await detectProxy();
@@ -252,7 +263,13 @@ setRerender(render);
 setToast(toast);
 installDnD(render);
 setAutoRun(() => engAct("eng-run", render, (msg, err) => { if (err) toast(msg, err); }));
-boot(render);
+boot(render).then(() => {
+  if (E.offline) return;
+  session.restoreStrategies(lastSession, page);
+  sessionReady = true;
+  render();
+  for (const venue of Object.keys(E.play ?? {})) resumeWalk(venue);
+});
 heartbeat(render, (m, bad) => toast(m, bad));
 // Live candles: drag to move through time, scroll to zoom (around the pointer), double-click for the latest.
 const plotW = (cv) => cv.getBoundingClientRect().width - 64; // the price axis takes 64 px on the right

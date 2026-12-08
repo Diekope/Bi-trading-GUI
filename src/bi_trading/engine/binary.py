@@ -53,12 +53,18 @@ class BinaryParams:
     # The most one bet may stake, dollars; 0 is no cap. Without a cap a winning run
     # reinvests without limit and the equity grows past anything a market could fill.
     max_stake: float = 0.0
+    # The most equity that is ever at work, dollars; 0 is no cap. A bet is sized on min(equity, equity_cap): what the
+    # book makes above it is set aside and never raises a stake (it still covers later losses).
+    equity_cap: float = 0.0
     # Minutes between the decision and the fill. A decision is made on a candle that has just closed, but the price
     # history holds sparse last-trade samples, not an executable ask: filling at the sample of the decision minute
     # buys at a price that has not yet moved with the candle (on the full history a rule that buys UP after a green
     # minute while UP is cheap "earned" +47% a bet that way and -6% when filled one minute later). 0 keeps the
     # old same-sample fill; 1 fills at the next minute's price.
     fill_delay: int = 0
+    # The dearest a share may be bought at, spread included; 0 is no limit. Checked on the fill price, as a limit
+    # order would: a decision whose fill is dearer places no bet.
+    max_price: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -257,10 +263,11 @@ def run_binary(
         i = first + decision
         quote = cols["up_price"][i] if side == "up" else cols["down_price"][i]
         entry_price = min(0.99, float(quote) + params.half_spread)
-        stake = equity * params.stake_pct / 100.0
+        working = min(equity, params.equity_cap) if params.equity_cap > 0 else equity
+        stake = working * params.stake_pct / 100.0
         if params.max_stake > 0:
             stake = min(stake, params.max_stake)
-        if stake <= 0 or entry_price <= 0:
+        if stake <= 0 or entry_price <= 0 or 0 < params.max_price < entry_price - 1e-9:
             result.window_equity.append(equity)
             continue
         shares = stake / entry_price
@@ -287,7 +294,8 @@ def run_binary(
         equity += pnl
         peak = max(peak, equity)
         if peak > 0:
-            result.max_drawdown = max(result.max_drawdown, (peak - equity) / peak)
+            base = min(peak, params.equity_cap) if params.equity_cap > 0 else peak
+            result.max_drawdown = max(result.max_drawdown, (peak - equity) / base)
         result.equity.append(equity)
         result.window_equity.append(equity)
         result.trades.append(
