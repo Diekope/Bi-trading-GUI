@@ -1,0 +1,163 @@
+#!/usr/bin/env python3
+"""Run the web app and follow `main`: when it moves, merge it here and restart the server.
+
+    uv run --no-sync python tools/self_update.py [--port 8000] [--interval 60]
+
+Run it from a checkout of the `self-update` branch. Only the server restarts: an open
+page keeps its paper account, Auto-bet and mode, and reconnects by itself. Reload the
+page to get new front-end code (a reload always lands on PAPER). A backtest that was
+walking is lost. An update is skipped, and the old server kept, if tracked files are
+modified, the merge conflicts, or the new code does not import.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+UPSTREAM = "origin/main"
+DEPENDENCIES = ("pyproject.toml", "uv.lock")
+CHECK = "import sys; sys.path.insert(0, 'web'); import serve, engine_api"
+
+
+def say(text: str) -> None:
+    print(f"[self-update {time.strftime('%H:%M:%S')}] {text}", flush=True)
+
+
+def run(root: Path, *cmd: str, env: dict | None = None) -> tuple[bool, str]:
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", **(env or {})}
+    try:
+        done = subprocess.run(
+            cmd, cwd=root, env=env, capture_output=True, text=True, timeout=600
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return False, str(error)
+    out = done.stdout if done.returncode == 0 else done.stderr or done.stdout
+    return done.returncode == 0, out.strip()
+
+
+def sync(root: Path) -> bool:
+    # --inexact: keep the optional extras that were installed by hand.
+    ok, out = run(root, "uv", "sync", "--frozen", "--inexact")
+    if not ok:
+        say(f"uv sync failed: {out}")
+    return ok
+
+
+def imports(root: Path) -> bool:
+    # A throwaway state folder, so the check never starts the order book recorder.
+    with tempfile.TemporaryDirectory() as state:
+        ok, out = run(
+            root, sys.executable, "-c", CHECK, env={"BI_TRADING_WEBSTATE": state}
+        )
+    if not ok:
+        say(f"the new code does not import: {out}")
+    return ok
+
+
+def update(root: Path, refused: set[str]) -> bool:
+    """Merge `main` if it moved. True when the server must be restarted."""
+    ok, out = run(root, "git", "fetch", "--quiet", "origin", "main")
+    if not ok:
+        say(f"fetch failed: {out}")
+        return False
+    ok, target = run(root, "git", "rev-parse", UPSTREAM)
+    if not ok or target in refused:
+        return False
+    if run(root, "git", "merge-base", "--is-ancestor", target, "HEAD")[0]:
+        return False
+    ok, dirty = run(root, "git", "status", "--porcelain", "--untracked-files=no")
+    if not ok or dirty:
+        say("main moved, but tracked files are modified here: commit them first")
+        return False
+    before = run(root, "git", "rev-parse", "HEAD")[1]
+    ok, out = run(root, "git", "merge", "--no-edit", target)
+    if not ok:
+        run(root, "git", "merge", "--abort")
+        refused.add(target)
+        say(f"merge of {target[:7]} failed, still on {before[:7]}: {out}")
+        return False
+    changed = run(root, "git", "diff", "--name-only", before, "HEAD")[1].split()
+    new_deps = any(name in changed for name in DEPENDENCIES)
+    if (new_deps and not sync(root)) or not imports(root):
+        run(root, "git", "reset", "--keep", before)
+        if new_deps:
+            sync(root)
+        refused.add(target)
+        say(f"{target[:7]} refused, back on {before[:7]}")
+        return False
+    say(f"updated to main {target[:7]}")
+    return True
+
+
+def start(root: Path, port: int) -> subprocess.Popen:
+    server = subprocess.Popen(
+        [sys.executable, "-m", "bi_trading", "--web", "--port", str(port)], cwd=root
+    )
+    # The first API call loads the engine, which resumes the order book recorder
+    # even when no page is open.
+    for _ in range(60):
+        if server.poll() is not None:
+            break
+        try:
+            urllib.request.urlopen(f"http://127.0.0.1:{port}/api/status", timeout=30)
+            say(f"server up on http://localhost:{port}")
+            return server
+        except OSError:
+            time.sleep(0.5)
+    say("the server does not answer")
+    return server
+
+
+def stop(server: subprocess.Popen) -> None:
+    server.terminate()
+    try:
+        server.wait(10)
+    except subprocess.TimeoutExpired:
+        server.kill()
+        server.wait()
+
+
+def busy(port: int) -> bool:
+    with socket.socket() as probe:
+        return probe.connect_ex(("127.0.0.1", port)) == 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("--port", type=int, default=8000)
+    parser.add_argument("--interval", type=float, default=60)
+    args = parser.parse_args(argv)
+    if busy(args.port) or busy(args.port + 1):
+        say(f"port {args.port} or {args.port + 1} is taken: stop the other server")
+        return 1
+    signal.signal(signal.SIGTERM, signal.default_int_handler)
+    refused: set[str] = set()
+    update(ROOT, refused)
+    server = start(ROOT, args.port)
+    try:
+        while True:
+            time.sleep(args.interval)
+            if update(ROOT, refused):
+                stop(server)
+                server = start(ROOT, args.port)
+            elif server.poll() is not None:
+                say("the server stopped: starting it again")
+                server = start(ROOT, args.port)
+    except KeyboardInterrupt:
+        return 0
+    finally:
+        stop(server)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
