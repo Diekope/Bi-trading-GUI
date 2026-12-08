@@ -16,13 +16,16 @@ import unittest
 import urllib.error
 import urllib.request
 from pathlib import Path
+from unittest import mock
 
 WEB = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(WEB))
 
 TMP = tempfile.TemporaryDirectory()
-os.environ["BI_TRADING_DATA"] = TMP.name
-os.environ["BI_TRADING_STRATEGIES"] = str(Path(TMP.name) / "strategies.json")
+# This module's own environment, in place only while it loads and while its tests run: every test file is loaded before
+# any test runs, so a variable left set here would be read by all the others.
+ENV = mock.patch.dict(os.environ, {"BI_TRADING_DATA": TMP.name, "BI_TRADING_STRATEGIES": str(Path(TMP.name) / "strategies.json")})
+ENV.start()
 
 import engine_api  # noqa: E402
 import serve  # noqa: E402
@@ -47,6 +50,15 @@ def _seed_candles(days: int = 3) -> None:
 
 
 _seed_candles()
+ENV.stop()
+
+
+def setUpModule() -> None:
+    ENV.start()
+
+
+def tearDownModule() -> None:
+    ENV.stop()
 
 
 class EngineApi(unittest.TestCase):

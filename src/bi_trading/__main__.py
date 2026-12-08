@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import sys
 from pathlib import Path
 
@@ -14,10 +15,8 @@ def serve_web(args: list[str]) -> int:
     sys.path.insert(0, str(WEB))
     import serve
 
-    try:
+    with contextlib.suppress(KeyboardInterrupt):
         serve.main(args)
-    except KeyboardInterrupt:
-        pass
     return 0
 
 

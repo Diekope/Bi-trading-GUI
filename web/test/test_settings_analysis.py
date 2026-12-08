@@ -12,15 +12,21 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 WEB = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(WEB))
 
 TMP = tempfile.TemporaryDirectory()
-for key, name in (("BI_TRADING_SETTINGS", "settings.json"), ("BI_TRADING_SECRETS", "secrets.json"), ("BI_TRADING_RUNS", "runs.json")):
-    os.environ[key] = str(Path(TMP.name) / name)
-os.environ["BI_TRADING_DATA"] = TMP.name
-os.environ["BI_TRADING_STRATEGIES"] = str(Path(TMP.name) / "strategies.json")
+# This module's own environment, in place only while it loads and while its tests run: every test file is loaded before
+# any test runs, so a variable left set here would be read by all the others.
+ENV = mock.patch.dict(os.environ, {
+    "BI_TRADING_DATA": TMP.name,
+    **{key: str(Path(TMP.name) / name) for key, name in (
+        ("BI_TRADING_SETTINGS", "settings.json"), ("BI_TRADING_SECRETS", "secrets.json"),
+        ("BI_TRADING_RUNS", "runs.json"), ("BI_TRADING_STRATEGIES", "strategies.json"))},
+})
+ENV.start()
 
 import engine_api  # noqa: E402
 import analysis_api  # noqa: E402,I001
@@ -46,6 +52,15 @@ def seed(days: int = 5) -> None:
 
 
 seed()
+ENV.stop()
+
+
+def setUpModule() -> None:
+    ENV.start()
+
+
+def tearDownModule() -> None:
+    ENV.stop()
 
 
 class Settings(unittest.TestCase):

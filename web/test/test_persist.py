@@ -5,12 +5,25 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
-os.environ["BI_TRADING_WEBSTATE"] = tempfile.mkdtemp()
+# This module's own environment, in place only while it loads and while its tests run: every test file is loaded before
+# any test runs, so a variable left set here would be read by all the others.
+ENV = mock.patch.dict(os.environ, {"BI_TRADING_WEBSTATE": tempfile.mkdtemp()})
+ENV.start()
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import engine_api  # noqa: E402
 import persist_api as P  # noqa: E402
+ENV.stop()
+
+
+def setUpModule() -> None:
+    ENV.start()
+
+
+def tearDownModule() -> None:
+    ENV.stop()
 
 
 def paper(ts, cash=1000):

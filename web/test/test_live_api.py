@@ -19,16 +19,29 @@ WEB = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(WEB))
 
 TMP = tempfile.TemporaryDirectory()
-for key, name in (("BI_TRADING_SETTINGS", "settings.json"), ("BI_TRADING_RUNS", "runs.json"),
-                  ("BI_TRADING_ARCHITECTURES", "arch.json"), ("BI_TRADING_SECRETS", "secrets.json")):
-    os.environ[key] = str(Path(TMP.name) / name)
-os.environ["BI_TRADING_DATA"] = TMP.name
-os.environ["BI_TRADING_MODELS"] = str(Path(TMP.name) / "models")
+# This module's own environment, in place only while it loads and while its tests run: every test file is loaded before
+# any test runs, so a variable left set here would be read by all the others.
+ENV = mock.patch.dict(os.environ, {
+    "BI_TRADING_DATA": TMP.name,
+    **{key: str(Path(TMP.name) / name) for key, name in (
+        ("BI_TRADING_SETTINGS", "settings.json"), ("BI_TRADING_RUNS", "runs.json"), ("BI_TRADING_ARCHITECTURES", "arch.json"),
+        ("BI_TRADING_SECRETS", "secrets.json"), ("BI_TRADING_MODELS", "models"))},
+})
+ENV.start()
 
 import engine_api  # noqa: E402
 import live_api  # noqa: E402
 import ml_api  # noqa: E402
 from bi_trading.state.settings import TradingDefaults, save_trading_defaults  # noqa: E402
+ENV.stop()
+
+
+def setUpModule() -> None:
+    ENV.start()
+
+
+def tearDownModule() -> None:
+    ENV.stop()
 
 CONFIG = {"private_key": "k", "account_address": "0x" + "1" * 40, "testnet": True}
 

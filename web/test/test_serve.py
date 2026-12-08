@@ -13,6 +13,7 @@ import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -44,7 +45,9 @@ class RelayTest(unittest.IsolatedAsyncioTestCase):
         self.up = ThreadingHTTPServer(("127.0.0.1", 0), Upstream)
         threading.Thread(target=self.up.serve_forever, daemon=True).start()
         base = f"http://127.0.0.1:{self.up.server_address[1]}"
-        os.environ.update(BT_GAMMA=base, BT_CLOB=base, BT_HL=base, BT_DATA=base)
+        env = mock.patch.dict(os.environ, {"BT_GAMMA": base, "BT_CLOB": base, "BT_HL": base, "BT_DATA": base})
+        env.start()
+        self.addCleanup(env.stop)     # reloading serve can set BI_TRADING_DATA too
         import importlib, serve
         self.serve = importlib.reload(serve)
         import websockets
