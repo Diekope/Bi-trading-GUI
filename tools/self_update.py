@@ -1,19 +1,22 @@
 #!/usr/bin/env python3
 """Run the web app and follow `main`: when it moves, merge it here and restart the server.
 
-    uv run --no-sync python tools/self_update.py [--port 8000] [--interval 60]
+    uv run --no-sync python tools/self_update.py [--port 8000] [--interval 600]
 
-Run it from a checkout of the `self-update` branch. Only the server restarts: an open
-page keeps its paper account, Auto-bet and mode, and reconnects by itself. Reload the
-page to get new front-end code (a reload always lands on PAPER). A backtest that was
-walking is lost. An update is skipped, and the old server kept, if tracked files are
+Press Enter in its terminal to check right away.
+
+Run it from a checkout of the `self-update` branch. After a restart an open
+page in PAPER mode reloads itself (web/autoreload.js), keeping its paper account and
+Auto-bet. In LIVE mode it is left alone. A backtest that was walking is lost. An update is skipped, and the old server kept, if tracked files are
 modified, the merge conflicts, or the new code does not import.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import os
+import select
 import signal
 import socket
 import subprocess
@@ -99,6 +102,21 @@ def update(root: Path, refused: set[str]) -> bool:
     return True
 
 
+def publish(root: Path) -> None:
+    """Tell open pages which code is being served."""
+    commit = run(root, "git", "rev-parse", "HEAD")[1]
+    (root / "web" / "version.json").write_text(json.dumps({"commit": commit}))
+
+
+def wait(seconds: float) -> None:
+    """Sleep until the next check; Enter in the terminal ends the wait."""
+    if not sys.stdin.isatty():
+        time.sleep(seconds)
+    elif select.select([sys.stdin], [], [], seconds)[0]:
+        sys.stdin.readline()
+        say("checking now")
+
+
 def start(root: Path, port: int) -> subprocess.Popen:
     server = subprocess.Popen(
         [sys.executable, "-m", "bi_trading", "--web", "--port", str(port)], cwd=root
@@ -110,6 +128,7 @@ def start(root: Path, port: int) -> subprocess.Popen:
             break
         try:
             urllib.request.urlopen(f"http://127.0.0.1:{port}/api/status", timeout=30)
+            publish(root)
             say(f"server up on http://localhost:{port}")
             return server
         except OSError:
@@ -135,7 +154,7 @@ def busy(port: int) -> bool:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--port", type=int, default=8000)
-    parser.add_argument("--interval", type=float, default=60)
+    parser.add_argument("--interval", type=float, default=600)
     args = parser.parse_args(argv)
     if busy(args.port) or busy(args.port + 1):
         say(f"port {args.port} or {args.port + 1} is taken: stop the other server")
@@ -146,7 +165,7 @@ def main(argv: list[str] | None = None) -> int:
     server = start(ROOT, args.port)
     try:
         while True:
-            time.sleep(args.interval)
+            wait(args.interval)
             if update(ROOT, refused):
                 stop(server)
                 server = start(ROOT, args.port)

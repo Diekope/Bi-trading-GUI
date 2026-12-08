@@ -22,3 +22,6 @@ events.jsonl
 events.parquet
 
 tests/golden/*.actual.png
+
+# Written by tools/self_update.py.
+web/version.json
