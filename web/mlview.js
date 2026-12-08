@@ -330,31 +330,17 @@ export function openArch(name) {
   M.arch = { name: a.name, preset: "Blank", layers: structuredClone(a.layers), training: { ...M.opts.defaultTraining, ...a.training } }; X.state.mbSel = 0;
 }
 
-// -- Polymarket Live: the model's call on the current window ----------------------
+// -- Polymarket Live: the armed strategy's signal on the current window -----------
 
-// `fair` is the fair P(UP), null until it has been read.
-export function liveModelCard(d, fair) {
-  loadMl();
-  const L = M.live, models = savedModels(), five = models.filter((m) => m.horizon != null);
-  if (!L.model && models.length) L.model = X.state.liveModel ?? "";
-  if (L.model && d.live) liveTick(d);
-  const c = L.model ? L.data : null, up = d.up.ask, dn = d.down.ask;
-  // with no model picked, the edge is the fair price's: its better side against that side's ask
-  const byFair = !L.model && fair != null && up != null && dn != null, fairDown = byFair && 1 - fair - dn > fair - up;
-  const edge = byFair ? (fairDown ? 1 - fair - dn : fair - up) : c?.p == null ? null : c.side === "down" ? 1 - c.p - (dn ?? 1) : c.p - (up ?? 1);
+// `fair` is the fair P(UP), null until it has been read; `signal` is `pmSignal()`.
+export function liveSignalCard(d, fair, signal) {
+  const up = d.up.ask, dn = d.down.ask, known = fair != null && up != null && dn != null;
+  // the edge is the fair price's: its better side against that side's ask
+  const fairDown = known && 1 - fair - dn > fair - up;
+  const edge = !known ? null : fairDown ? 1 - fair - dn : fair - up;
   const pc = (v) => (v * 100).toFixed(1) + "%";
-  const middle = `<div class="cap">Fair price (UP)</div><b class="mono" style="font-size:18px">${fair == null ? "—" : pc(fair)}</b>${fair == null ? "" : ` <span class="cap">DOWN ${pc(1 - fair)}</span>`}`;
   const cents = (v) => (v == null ? "—" : `${v >= 0 ? "+" : ""}${(v * 100).toFixed(1)}¢`);
-  const note = !L.model ? "Pick a saved model to score the live window." : !c ? "reading the model…" : c.reason ? c.reason : c.side ? `bets ${c.side.toUpperCase()} (edge ${cents(c.edge)} ≥ min ${(c.minEdge * 100).toFixed(0)}¢)` : `no bet: ${c.why || "—"}`;
-  return `<div class="row" style="gap:8px"><label class="f" style="flex:1">Model<select data-pickstr="liveModel" style="font-family:var(--ui)"><option value="">none</option>${five.map((m) => `<option ${L.model === m.name ? "selected" : ""}>${X.esc(m.name)}</option>`).join("")}</select></label><span class="cap" style="flex:2;align-self:end;line-height:1.4">${X.esc(note)}</span></div>
-  <div class="grid g3" style="gap:8px"><div class="well"><div class="cap">Model P(up)${c?.p != null ? ` · ${c.timeframe} × ${c.horizon}` : ""}</div><b class="mono" style="font-size:18px">${c?.p == null ? "—" : c.p.toFixed(2)}</b></div><div class="well">${middle}</div><div class="well"><div class="cap">${byFair ? `Edge vs fair (${fairDown ? "DOWN" : "UP"})` : `Edge${c?.side === "down" ? " (DOWN)" : ""}`}</div><b class="mono ${edge != null && edge >= 0 ? "up" : "down"}" style="font-size:18px">${cents(edge)}</b></div></div>`;
+  const tone = signal.side === "UP" ? "up" : signal.side === "DOWN" ? "down" : "muted";
+  const why = signal.wait || (signal.strategy ? X.esc(signal.strategy) : "no strategy picked");
+  return `<div class="grid g3" style="gap:8px"><div class="well"><div class="cap">Signal</div><b class="mono ${tone}" style="font-size:18px">${signal.side ?? "No signal"}</b> <span class="cap">${why}</span></div><div class="well"><div class="cap">Fair price (UP)</div><b class="mono" style="font-size:18px">${fair == null ? "—" : pc(fair)}</b>${fair == null ? "" : ` <span class="cap">DOWN ${pc(1 - fair)}</span>`}</div><div class="well"><div class="cap">Edge vs fair${known ? ` (${fairDown ? "DOWN" : "UP"})` : ""}</div><b class="mono ${edge == null ? "" : edge >= 0 ? "up" : "down"}" style="font-size:18px">${cents(edge)}</b></div></div>`;
 }
-async function liveTick(d) {
-  const L = M.live;
-  if (L.busy || Date.now() - L.at < 5000) return;
-  L.busy = true; L.at = Date.now();
-  try { L.data = await api("/api/ml/live", { model: L.model, upAsk: d.up.ask, downAsk: d.down.ask, windowStart: d.startMs, now: Date.now() }); }
-  catch (e) { L.data = { p: null, reason: e.message }; }
-  L.busy = false; X.rerender();
-}
-export function pickLiveModel(name) { M.live.model = name; M.live.at = 0; M.live.data = null; X.state.liveModel = name; }

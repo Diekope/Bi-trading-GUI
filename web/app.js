@@ -1,7 +1,7 @@
 import { highlight, views, state, attrName, logSelected, undoRule, openTrade, draw, normalize, latency, balances, paintAll, engAct, setSField, setRerender, setToast, setAutoRun, pan, resumeWalk } from "./views.js";
 import * as session from "./session.js";
 import { strategies } from "./synth.js";
-import { mlAct, mbInput, openArch, pickLiveModel } from "./mlview.js";
+import { mlAct, mbInput, openArch } from "./mlview.js";
 import { runAct, dlAct, pdAct, pdAuto, bkAct, pmStake, settingsAct, liveAct, liveTick, liveDay, autoTick, autoStrategy, paperGuard, setLiveStrategy, AU } from "./datactl.js";
 import { boot, heartbeat, E } from "./engine.js";
 import { formulaClick, formulaInput, rulesClick, rulesInput, installDnD } from "./builder.js";
@@ -212,7 +212,6 @@ document.addEventListener("click", (e) => {
 document.addEventListener("change", (e) => {
   const dd = e.target.dataset;
   if (dd.pickarch !== undefined) { openArch(e.target.value); render(); return; }
-  if (dd.pickstr === "liveModel") { pickLiveModel(e.target.value); render(); return; }
   if (mbInput(e.target)) { render(); return; }
   const f = e.target.dataset.flip; if (f) { state[f] = e.target.checked; render(); } const lp = e.target.dataset.livepick; if (lp) { setLiveStrategy(e.target.value, lp); render(); } const k = e.target.dataset.pick; if (k) { state[k] = Number(e.target.value); if (k === "strat") state.userStrat = true; render(); } const ks = e.target.dataset.pickstr; if (ks) { state[ks] = e.target.value; state.logSel = -1; render(); } });
 document.addEventListener("scroll", (e) => { const t = e.target; if (t?.classList?.contains("code")) { const hl = t.parentElement?.querySelector(".codehl"); if (hl) { hl.scrollTop = t.scrollTop; hl.scrollLeft = t.scrollLeft; } } }, true);

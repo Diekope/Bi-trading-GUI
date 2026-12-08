@@ -370,7 +370,7 @@ async function keyAct(a, render, toast) {
 // -- The armed strategy: its rule read on the live bar, and Auto-bet / Auto-trade (PAPER only) ----------------
 
 import { events } from "./feeds.js";
-import { placePM, placeHL, P, dayPnl, working, save } from "./paper.js";
+import { placePM, placeHL, P, dayPnl, working, save, setDelay } from "./paper.js";
 
 // The stake of a Polymarket bet, manual or automatic: a fixed amount, or a percent of the capital (paper: the paper
 // equity; real: the account's free cash). The backtest has its own "Stake % of equity" (pmStake).
@@ -445,9 +445,24 @@ export function autoTick() {
   if (AU.busy || Date.now() - AU.at < (X.state.readMode === "Closed candle" ? 5000 : 900)) return;
   const body = ruleBody(s); if (!body) { AU.res = { err: "waiting for the live market" }; return; }
   const { _slug, _early, ...send } = body; AU.busy = true; AU.at = Date.now();
-  api("/api/rule/now", send).then((r) => { AU.res = { ...r, at: Date.now(), strat: s.name }; if (X.state.autobet && !_early) fire(s, r, _slug); })
+  api("/api/rule/now", send).then((r) => { AU.res = { ...r, at: Date.now(), strat: s.name, slug: _slug }; if (X.state.autobet && !_early) fire(s, r, _slug); })
     .catch((e) => { AU.res = { err: e.message, at: Date.now() }; })
     .finally(() => { AU.busy = false; X.rerender(); });
+}
+// An automatic paper order takes as long to arrive as a real one might, then fills against the book as it is then.
+export const autoDelay = (rand = Math.random) => 100 + Math.floor(rand() * 301);   // 100 to 400 ms
+function later(send) {
+  const delay = autoDelay();
+  setTimeout(() => { setDelay(delay); try { send(); } finally { setDelay(null); } }, delay);
+}
+// What the armed Polymarket rule says on the window now open: the side it asks for, and why no bet would follow.
+export function pmSignal() {
+  const s = armed(), r = AU.res, d = X.pmData();
+  if (!s || !r || r.err || !d.live || r.slug !== d.slug || r.strat !== s.name) return { side: null, wait: "", strategy: s?.name ?? "" };
+  const side = r.entry?.truth ? "UP" : r.short_entry?.truth ? "DOWN" : null;
+  const bet = AU.fired[d.slug] || [...P.positions, ...P.history].some((x) => x.slug === d.slug && x.strat === s.name);
+  const wait = !side ? "" : bet ? "already bet on this market" : Date.now() - d.startMs < 60000 ? "first minute: no bet yet" : "";
+  return { side, wait, strategy: s.name };
 }
 function tag(origin) { const e = events[0]; if (e) e.origin = origin; }
 function fire(s, r, slug) {
@@ -458,8 +473,12 @@ function fire(s, r, slug) {
     if ([...P.positions, ...P.history].some((x) => x.slug === slug && x.strat === s.name)) return;   // already bet on this market, before a reload
     const side = r.entry?.truth ? "UP" : r.short_entry?.truth ? "DOWN" : null; if (!side) return;
     const g = paperGuard("Polymarket", pmStake()); if (g.error) { X.toast(g.error, true); AU.fired[key] = 1; return; }
-    const res = placePM(feed, side, g.stake); AU.fired[key] = 1;
-    if (res.ok) { res.pos.strat = s.name; save(); tag(s.name); X.toast(`Auto-bet: ${side} $${g.stake} (${s.name}).`); } else X.logEvent("warn", "Polymarket", s.name, "REJECT", `Auto-bet ${side}: ${res.error}`);
+    AU.fired[key] = 1;
+    later(() => {
+      if (!X.state.autobet || X.state.live || X.pmData().slug !== slug) { X.logEvent("warn", "Polymarket", s.name, "REJECT", `Auto-bet ${side}: Auto-bet was switched off or the market changed before the fill`); return; }
+      const res = placePM(feed, side, g.stake);
+      if (res.ok) { res.pos.strat = s.name; save(); tag(s.name); X.toast(`Auto-bet: ${side} $${g.stake} (${s.name}).`); } else X.logEvent("warn", "Polymarket", s.name, "REJECT", `Auto-bet ${side}: ${res.error}`);
+    });
     return;
   }
   for (const [side, res] of [["Long", r.entry], ["Short", r.short_entry]]) {
@@ -467,16 +486,23 @@ function fire(s, r, slug) {
     if (!res?.truth || was) continue;                                    // act on the rule turning true, not on every poll while it stays true
     if (P.positions.some((p) => p.venue === "Hyperliquid" && p.coin === feed.hl.coin)) continue;
     const g = paperGuard("Hyperliquid", Number(f.hlSize ?? 100)); if (g.error) { X.toast(g.error, true); continue; }
-    const out = placeHL(feed, { coin: feed.hl.coin, side, margin: g.stake, lev: Number(f.hlLev ?? 5), tp: Number(f.hlTp ?? 5) || 0, sl: Number(f.hlSl ?? 3) || 0, trail: Number(f.hlTrail) || 0 });
-    if (out.ok) { tag(s.name); X.toast(`Auto-trade: ${side} ${feed.hl.coin} (${s.name}).`); } else X.logEvent("warn", "Hyperliquid", s.name, "REJECT", `Auto-trade ${side}: ${out.error}`);
+    const order = { coin: feed.hl.coin, side, margin: g.stake, lev: Number(f.hlLev ?? 5), tp: Number(f.hlTp ?? 5) || 0, sl: Number(f.hlSl ?? 3) || 0, trail: Number(f.hlTrail) || 0 };
+    later(() => {
+      if (!X.state.autobet || X.state.live || P.positions.some((p) => p.venue === "Hyperliquid" && p.coin === order.coin)) return;
+      const out = placeHL(feed, order);
+      if (out.ok) { tag(s.name); X.toast(`Auto-trade: ${side} ${order.coin} (${s.name}).`); } else X.logEvent("warn", "Hyperliquid", s.name, "REJECT", `Auto-trade ${side}: ${out.error}`);
+    });
   }
 }
 // The footer's word: is the armed strategy's rule true on the newest bar?
 export function ruleChip() {
   const s = armed(); if (!s) return `<span class="cap">rule: none</span>`;
   const r = AU.res, w = (t) => (t == null ? `<b class="muted">…</b>` : t ? `<b class="up">TRUE</b>` : `<b class="down">FALSE</b>`);
-  if (!r) return `<span class="cap">rule: checking…</span>`;
+  if (!r) return X.isPM() ? "" : `<span class="cap">rule: checking…</span>`;
   if (r.err) return `<span class="cap" title="${X.esc(r.err)}">rule: <span class="down">${X.esc(r.err.slice(0, 40))}</span></span>`;
-  const both = X.isPM();
-  return `<span class="cap" title="read by the engine on the ${r.read === "forming" ? "candle in formation" : r.read === "closed" ? "last closed candle" : "newest bar"}${r.note ? " · " + X.esc(r.note) : ""}">rule now: ${s.entry?.trim() ? `${both ? "UP " : ""}${w(r.entry?.truth)}` : ""}${both && s.short_entry?.trim() ? ` DOWN ${w(r.short_entry?.truth)}` : !both && s.short_entry?.trim() ? ` short ${w(r.short_entry?.truth)}` : ""}</span>`;
+  if (X.isPM()) {
+    const { side, wait } = pmSignal();
+    return side && !wait ? `<span class="cap">signal: <b class="${side === "UP" ? "up" : "down"}">BET ${side}</b></span>` : "";
+  }
+  return `<span class="cap" title="read by the engine on the ${r.read === "forming" ? "candle in formation" : r.read === "closed" ? "last closed candle" : "newest bar"}${r.note ? " · " + X.esc(r.note) : ""}">rule now: ${s.entry?.trim() ? w(r.entry?.truth) : ""}${s.short_entry?.trim() ? ` short ${w(r.short_entry?.truth)}` : ""}</span>`;
 }

@@ -487,6 +487,15 @@ def _pm_advance(p: dict, ticks: float, body: dict) -> dict:
         return _pm_snapshot(p, body)
 
 
+def _streaks(won: list[bool]) -> dict:
+    """`streak` is the run going now (above 0 wins, below 0 losses); `bestWin` and `worstLoss` are the longest of each."""
+    run = best = worst = 0
+    for w in won:
+        run = (run + 1 if run > 0 else 1) if w else (run - 1 if run < 0 else -1)
+        best, worst = max(best, run), max(worst, -run)
+    return {"streak": run, "bestWin": best, "worstLoss": worst}
+
+
 def _pm_snapshot(p: dict, body: dict) -> dict:
     if p["err"]:
         raise ApiError(p["err"])
@@ -518,7 +527,8 @@ def _pm_snapshot(p: dict, body: dict) -> dict:
                   # How well the share price called the outcome: the mean squared gap between the price paid for a side and
                   # whether that side won (0 is perfect, 0.25 is a coin).
                   "brier": (sum((t.entry_price - (1.0 if t.won else 0.0)) ** 2 for t in trades) / len(trades)) if trades else None,
-                  "wins": sum(1 for t in trades if t.won), "losses": sum(1 for t in trades if not t.won)},
+                  "wins": sum(1 for t in trades if t.won), "losses": sum(1 for t in trades if not t.won),
+                  **_streaks([t.won for t in trades])},
         "baselines": {side: {"roi": (b[-1] / cap - 1) * 100 if b else 0.0} for side, b in base.items()},
         "curves": {"strategy": _thin(pct(eq)), "up": _thin(pct(base["up"])), "down": _thin(pct(base["down"])), "drawdown": _thin(ddc)},
         "reasons": sorted(({"label": k, "count": v, "share": v / (len(trades) or 1)} for k, v in reasons.items()), key=lambda x: -x["count"]),

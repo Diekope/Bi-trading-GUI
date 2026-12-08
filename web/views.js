@@ -8,8 +8,8 @@ import { E, api, ruleKey, checkRule, checking, savePnl } from "./engine.js";
 import { formulaView, rulesView } from "./builder.js";
 import { ask } from "./dialog.js";
 import { P, equity, working, banked, sharpeOf, MIN_SHARPE_DAYS, EQUITY_CAP, startEquity, dayPnl, markOf, pnlOf, FEE } from "./paper.js";
-import { initMl, loadMl, mlHtml, modelHtml, modelFoot, mlSeries, liveModelCard, savedModels, M as ML } from "./mlview.js";
-import { initData, stakeBox, bookPanel, runsStoreCard, downloadPanel, pmDownloadPanel, tradingCard, ruleChip, FAIR, liveStrategy, renameLiveStrategy, backtestCard, generalCard, S2, settingsFoot, keyRows, LB, liveTotals, liveDay, liveStart, liveSeries } from "./datactl.js";
+import { initMl, loadMl, mlHtml, modelHtml, modelFoot, mlSeries, liveSignalCard, savedModels, M as ML } from "./mlview.js";
+import { initData, stakeBox, bookPanel, runsStoreCard, downloadPanel, pmDownloadPanel, tradingCard, ruleChip, pmSignal, FAIR, liveStrategy, renameLiveStrategy, backtestCard, generalCard, S2, settingsFoot, keyRows, LB, liveTotals, liveDay, liveStart, liveSeries } from "./datactl.js";
 import { logEvent } from "./feeds.js";
 
 export const state = { tf: "1m", btTf: "1m", vol: true, bb: false, strat: 3, ruleSide: "entry", mode: "Formula", res: "Overview", btTab: "Overview", logSel: -1, logSrc: "All", model: "Gradient boosting", autobet: false, readMode: "Every second", mlSel: 0, view: "Visual", sec: "x", venue: "Both", focus: "Hyperliquid", live: 0, side: "Long", pfTab: "All", coin: "HYPE", form: {}, pmSel: "UP", btcSpan: "1m" };
@@ -23,6 +23,11 @@ const lgRows = () => lgAll().filter((e) => (state.logOrigin ?? "All") === "All" 
   .filter((e) => (state.logStrat ?? "All") === "All" || e.origin === state.logStrat || String(e.message).includes(state.logStrat))
   .filter((e) => { const q = (state.form.logQ ?? "").trim().toLowerCase(); return !q || `${e.source} ${e.origin} ${e.event} ${e.message}`.toLowerCase().includes(q); })
   .map((e) => { const d = new Date(e.t); return { time: `${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}.${p2(d.getMilliseconds(), 3)}`, level: e.level.toUpperCase(), source: e.source, origin: e.origin, event: e.event, message: e.message, latency: e.latency ?? null }; }).filter((r) => (state.logSrc === "All" || r.source === state.logSrc) && (state.venue === "Both" || r.source === state.venue || r.source === "System" || r.source === "Strategy"));
+const savedNames = () => new Set(strategies.filter((x) => x.saved).map((x) => x._orig?.name ?? x.name));
+// A choice that is no longer offered (its strategy was deleted) falls back to All, or it would keep filtering unseen.
+const offered = (key, opts) => { if (!opts.includes(state[key] ?? "All")) state[key] = "All"; return opts; };
+const logOrigins = () => { const mine = savedNames(); return offered("logOrigin", ["All", ...new Set(lgAll().map((e) => e.origin).filter((o) => o === "Manual" || o === "—" || mine.has(o)))]); };
+const logStrategies = () => offered("logStrat", ["All", ...savedNames()]);
 export const logSelected = () => (state.logSel >= 0 ? lgRows()[state.logSel] : null);
 const $ = (s) => document.querySelector(s);
 // A compact dropdown sized like the pills beside it; picking a value filters at once.
@@ -52,6 +57,8 @@ const TIPS = {
   "Brier": "Average squared gap between the price paid and the outcome: 0 is perfect, 0.25 is a coin flip.",
   "Fees": "Total fees paid.",
   "Streak": "Wins (W) or losses (L) in a row, right now.",
+  "Best win streak": "The most winning bets in a row over the run.",
+  "Worst loss streak": "The most losing bets in a row over the run: what the stake must survive.",
   "Random buy": "Same exits and sizing, entries picked at random: the strategy should beat it.",
   "Buy & hold": "Buying at the start and holding to the end.",
 };
@@ -315,7 +322,7 @@ const bothBars = () => { const d = pmData(), cp = "padding:5px 8px;width:58px;te
   return pm + hl; };
 const pmView = () => { const d = pmData(), mine = [...P.positions.filter((p) => p.venue === "Polymarket").map((p) => ({ ...p, open: true })), ...P.history.filter((h) => h.venue === "Polymarket").slice(0, 4)];
   return pmCard() + `<section class="card"><div class="row between"><div class="row"><b class="sec">BTC / USD</b>${statusChip(btcData().S)}<b class="mono" style="font-size:15px">${pxFmt(btcData().price)}</b></div>${pills("tf", ["1m", "3m", "5m", "15m", "30m", "1h"])}</div><div class="row between cap"><span class="row">${chartOpts()}<span>${btcData().src}, live</span></span><span>${d.target ? "window target " + pxFmt(d.target) : "target loading…"}</span></div><canvas id="hl" class="pannable" title="drag to move, scroll to zoom, double-click for the latest"></canvas>
-  ${liveModelCard(d, FAIR.value)}
+  ${liveSignalCard(d, FAIR.value, pmSignal())}
   <b class="sec" style="color:var(--muted)">Your paper bets</b>
   <table><tr><th>Side</th><th>Stake</th><th>Entry</th><th>Now / result</th><th></th></tr>${mine.map((p) => `<tr><td>${p.side}</td><td>$${p.stake.toFixed(0)}</td><td>${cents(p.entry)}</td><td>${p.open ? `${cents(markOf(feed, p))} ${pnlCell(pnlOf(feed, p), p.stake)}` : `${pnlCell(p.pnl, p.stake)} <span class="muted">${p.reason}</span>`}</td><td style="text-align:right">${p.open ? `<button class="btn sm" data-act="close-${p.id}">Close</button>` : ""}</td></tr>`).join("") || `<tr><td colspan="5" class="muted">no bets yet: place one with the buttons below</td></tr>`}</table></section>`; };
 
@@ -391,6 +398,9 @@ const cls = (v) => (v >= 0 ? "up" : "down");
 const SHARPE_TIP = `daily profit over the money at work, annualised (x sqrt 365); needs ${MIN_SHARPE_DAYS} days`;
 const sharpeStat = (v) => stat("Sharpe", v == null ? "—" : v.toFixed(2), v == null ? "" : cls(v));
 const asideStat = (v) => stat("Set aside", money(v ?? 0));
+const streakText = (v) => (v > 0 ? "W" + v : v < 0 ? "L" + -v : "—");
+// A run saved before the streaks were counted has none: a dash.
+const streakStats = (T) => `${stat("Streak", streakText(T.streak ?? 0), T.streak > 0 ? "up" : T.streak < 0 ? "down" : "")}${stat("Best win streak", T.bestWin ?? "—", "up")}${stat("Worst loss streak", T.worstLoss ?? "—", "down")}`;
 const avgStat = (label, v) => stat(label, v == null ? "—" : cash(v), v == null ? "" : cls(v));
 const lastPct = (venue) => { const R = E.res[venue]; return !R ? 0 : venue === "Polymarket" ? (R.final / R.capital - 1) * 100 : R.pnlPct; };
 const reasonColor = (l) => (/profit|win/i.test(l) ? "--up" : /stop|loss/i.test(l) ? "--down" : "--indigo");
@@ -415,7 +425,7 @@ const walkBar = (P) => { const S = P.snap, f = S.total ? S.index / S.total : 0, 
 const walkNote = () => { const P = W(); return E.offline ? `<span class="down">engine offline: start web/serve.py with uv run</span>` : P?.err ? `<span class="down">${esc(P.err)}</span>` : P?.starting ? "loading the span into the engine…" : P ? `${esc(P.strategy)} · ${esc(P.label)}${P.snap.done ? "" : P.running ? " · walking" : " · paused"}` : "press Run: the engine walks the span bar by bar"; };
 const pmResultCard = () => { const P = W(), S = P?.snap, T = S?.stats;
   return `<section class="card" style="grid-row:1;min-height:0"><div class="row between"><div><b class="sec">Result</b><div class="cap">${walkNote()}</div></div><span class="row">${runBtn()}</span></div>
-  ${T ? `${walkBar(P)}<div class="stats" style="gap:6px 18px">${stat("Bets", n0(T.bets))}${stat("Markets", n0(S.index))}${stat("Win rate", (T.winRate * 100).toFixed(1) + "%")}${stat("ROI on stake", pctS(T.roi * 100), cls(T.roi))}${stat("PnL", cash(T.pnl), cls(T.pnl))}${avgStat("Avg PnL / bet", T.bets ? T.pnl / T.bets : null)}${stat("Staked", big(T.staked ?? 0, money))}${stat("Equity", big(T.equity, money))}${asideStat(T.banked)}${sharpeStat(T.sharpe)}${stat("Max DD", pctS(T.maxDD, 1), "down")}${stat("Brier", T.brier == null ? "—" : T.brier.toFixed(3))}</div>
+  ${T ? `${walkBar(P)}<div class="stats" style="gap:6px 18px">${stat("Bets", n0(T.bets))}${stat("Markets", n0(S.index))}${stat("Win rate", (T.winRate * 100).toFixed(1) + "%")}${stat("ROI on stake", pctS(T.roi * 100), cls(T.roi))}${stat("PnL", cash(T.pnl), cls(T.pnl))}${avgStat("Avg PnL / bet", T.bets ? T.pnl / T.bets : null)}${stat("Staked", big(T.staked ?? 0, money))}${stat("Equity", big(T.equity, money))}${asideStat(T.banked)}${sharpeStat(T.sharpe)}${stat("Max DD", pctS(T.maxDD, 1), "down")}${stat("Brier", T.brier == null ? "—" : T.brier.toFixed(3))}${streakStats(T)}</div>
   <div class="cap">Wins ${n0(T.wins ?? 0)} · losses ${n0(T.losses ?? 0)} · Cashed out early: ${n0(T.early)} · held to settlement: ${n0(T.bets - T.early)} · entry at a real price: ${n0(T.realEntries)} of ${n0(T.bets)} · outcome estimated from Binance: ${n0(T.estimated)}</div>
   <canvas id="eq"></canvas>
   <div class="row" style="gap:16px;font-weight:600;font-size:12px"><span class="accent">strategy</span><span style="color:var(--indigo)">always UP ${pctS(S.baselines.up.roi)}</span><span class="muted">always DOWN ${pctS(S.baselines.down.roi)}</span><span class="cap" style="font-weight:400">${S.from} → ${S.to} UTC · ${S.halfSpread} cent half spread assumed</span></div>` : empty(P?.starting ? "loading…" : "No run yet. Pick a strategy and the bet values on the right, then Run.")}</section>`; };
@@ -507,7 +517,7 @@ export const views = {
   logs: {
     hub: 1,
     html: () => `<div class="row" style="grid-column:1/-1;gap:34px;padding:4px 8px;align-items:flex-start">${[["Orders", events.filter((e) => e.event === "ORDER").length], ["Filled", events.filter((e) => e.event === "ORDER").length], ["Rejected", events.filter((e) => e.event === "REJECT").length], ["Warnings", `<span style="color:var(--amber)">⚠ ${events.filter((e) => e.level === "warn").length}</span>`], ["Day PnL", pnlCell(dayPnl(feed), startEquity(null))]].map(([k, v]) => `<div class="cap">${k}<div class="mono" style="font-size:13px;color:var(--text);font-weight:600;margin-top:4px">${v}</div></div>`).join("")}</div>
-      <div class="row" style="grid-column:1/-1"><input type="text" ${bind("logQ", "")} placeholder="Search logs..." style="width:200px;font-family:var(--ui)">${pills("logSrc", ["All", "Polymarket", "Hyperliquid", "Strategy", "System"])}${logPick("Origin", "logOrigin", ["All", ...new Set(lgAll().map((e) => e.origin))])}${logPick("Level", "logLevel", ["All", "Info", "Warn", "Error"])}${logPick("Strategy", "logStrat", ["All", ...new Set(strategies.map((x) => x.name))])}<span style="flex:1"></span><button class="btn ${state.logPaused ? "accent" : ""}" data-act="log-pause">${state.logPaused ? "Resume" : "Pause"}</button><button class="btn" data-act="log-clear">Clear</button><button class="btn" data-act="log-export">Export</button></div>
+      <div class="row" style="grid-column:1/-1"><input type="text" ${bind("logQ", "")} placeholder="Search logs..." style="width:200px;font-family:var(--ui)">${pills("logSrc", ["All", "Polymarket", "Hyperliquid", "Strategy", "System"])}${logPick("Origin", "logOrigin", logOrigins())}${logPick("Level", "logLevel", ["All", "Info", "Warn", "Error"])}${logPick("Strategy", "logStrat", logStrategies())}<span style="flex:1"></span><button class="btn ${state.logPaused ? "accent" : ""}" data-act="log-pause">${state.logPaused ? "Resume" : "Pause"}</button><button class="btn" data-act="log-clear">Clear</button><button class="btn" data-act="log-export">Export</button></div>
       <section class="card scroll" style="padding:0 6px"><table><tr><th style="padding-left:16px">Time</th><th>Level</th><th>Source</th><th>Origin</th><th>Event</th><th>Message</th></tr>${lgRows().map((r, i) => `<tr class="click ${i === state.logSel ? "sel" : ""}" data-set="logSel=${i}"><td style="padding-left:16px">${r.time}</td><td style="color:${r.level === "WARN" ? "var(--amber)" : "var(--muted)"};font-weight:${r.level === "WARN" ? 700 : 400}">${r.level === "WARN" ? "⚠ " : ""}${r.level}</td><td>${r.source === "Polymarket" ? pmIcon : r.source === "Hyperliquid" ? hlIcon : "ⓘ"} ${r.source}</td><td class="muted">${r.origin}</td><td>${r.event}</td><td>${r.message}</td></tr>`).join("") || `<tr><td colspan="6" class="muted" style="padding-left:16px">no events yet</td></tr>`}</table></section>
       <section class="card"><b class="sec">Details</b>${state.logSel < 0 ? `<div class="cap" style="text-align:center">Select an event</div>` : (() => { const r = lgRows()[state.logSel]; return `<div class="cap" style="text-align:center">${r ? r.event + " · " + r.message : ""}</div>`; })()}${["Time", "Source", "Origin", "Latency"].map((k, i) => { const r = lgRows()[state.logSel]; const v = r ? [r.time, r.source, r.origin, r.latency != null ? r.latency + " ms" : "—"][i] : ""; return `<div class="row between mono" style="border-top:1px solid var(--border);padding:8px 0;font-size:11px"><span class="muted">${k}</span><span>${v}</span></div>`; }).join("")}<span class="grow"></span><div class="grid g2"><button class="btn" data-act="log-copy" ${state.logSel < 0 ? "disabled" : ""}>Copy</button><button class="btn accent" data-act="log-live" ${state.logSel < 0 ? "disabled" : ""}>Open in Live</button></div></section>
       <div class="row between cap" style="grid-column:1/-1;padding:0 8px"><span>Showing ${lgRows().length} of ${events.length} events</span>${ck("Auto-scroll", state.logAuto ?? true, "logAuto")}</div>`,

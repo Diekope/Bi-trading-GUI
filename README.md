@@ -32,6 +32,16 @@ uv run bi-trading --web             # then open http://localhost:8000  (--port 8
 
 The same screens run in a browser, on the real engine, through a small local server (127.0.0.1 only, Ctrl+C stops it). Open the address it prints, not a file. Backtests read the candles of the desktop app's data folder (Settings -> Data folder, or `BI_TRADING_DATA=/path/to/candles`). The ML screens need `uv sync --extra ml`. `uv run python web/serve.py` does the same. Details and every screen: [web/README.md](web/README.md).
 
+What the web version adds:
+
+- **Backtest figures:** daily annualised Sharpe, average profit per position, and on Polymarket the current, best winning and worst losing streaks. Hover a figure for its meaning.
+- **Max equity** (10,000 by default): stakes are sized on `min(equity, cap)` and the profit above it is set aside, so gains do not compound into sizes no market would fill.
+- **Polymarket max buy price:** no bet when the fill would be dearer.
+- **Live:** the armed strategy's signal (UP, DOWN, none) beside the fair price; paper Auto-bet fills after a random 100 to 400 ms.
+- **A reload carries on:** settings, Auto-bet and a running backtest are kept. It always comes back in PAPER.
+
+A backtest is not a forecast: the Polymarket price history holds a few last-trade samples per market, not the order book, so check a rule in paper trading before trusting its figures.
+
 The app launches as a whole with one command, `bi-trading` (also `python -m bi_trading`). Its views are Home, Live, Builder, Backtest, ML, Logs and Settings.
 
 ## Orders are dry-run by default
@@ -57,9 +67,9 @@ Details: [docs/configuration.md](docs/configuration.md).
 | Configuration | Settings, trading safety, saved state, logging | [docs/configuration.md](docs/configuration.md) |
 | Architecture | Why Python, source layout, data sources | [docs/architecture.md](docs/architecture.md) |
 
-The backtest simulates a spot-style BTC position on Binance candles. It does not model
-Polymarket binary payoffs or Hyperliquid perps (see [What this backtest is
-not](docs/backtest.md#what-this-backtest-is-not)).
+The Hyperliquid backtest simulates a spot-style BTC position on Binance candles, not a
+perp (see [What this backtest is not](docs/backtest.md#what-this-backtest-is-not)).
+Polymarket's binary payoffs have their own backtest.
 
 Open work is tracked in [TODO.md](TODO.md).
 

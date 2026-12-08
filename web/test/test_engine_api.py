@@ -137,6 +137,14 @@ class EngineApi(unittest.TestCase):
             engine_api.save_strategy({"name": "bad", "entry": "close >"})
 
 
+class Streaks(unittest.TestCase):
+    def test_current_best_and_worst(self):
+        won = [True, True, False, False, False, True, True, True, False]
+        self.assertEqual(engine_api._streaks(won), {"streak": -1, "bestWin": 3, "worstLoss": 3})
+        self.assertEqual(engine_api._streaks([True, True]), {"streak": 2, "bestWin": 2, "worstLoss": 0})
+        self.assertEqual(engine_api._streaks([]), {"streak": 0, "bestWin": 0, "worstLoss": 0})
+
+
 class Routes(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
