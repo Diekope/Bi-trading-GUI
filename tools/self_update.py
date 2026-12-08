@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """Run the web app and follow `main`: when it moves, merge it here and restart the server.
 
-    uv run --no-sync python tools/self_update.py [--port 8000] [--interval 600]
+    uv run --no-sync python tools/self_update.py [--port 8000] [--interval 3600]
+    uv run --no-sync python tools/self_update.py --now
 
-Press Enter in its terminal to check right away.
+`--now`, from another terminal, makes the running tracker check right away (as does
+Enter in its own terminal). It also retries a refused update, and restarts the server
+if you pulled by hand.
 
 Run it from a checkout of the `self-update` branch. After a restart an open
 page in PAPER mode reloads itself (web/autoreload.js), keeping its paper account and
@@ -108,13 +111,49 @@ def publish(root: Path) -> None:
     (root / "web" / "version.json").write_text(json.dumps({"commit": commit}))
 
 
-def wait(seconds: float) -> None:
-    """Sleep until the next check; Enter in the terminal ends the wait."""
-    if not sys.stdin.isatty():
-        time.sleep(seconds)
-    elif select.select([sys.stdin], [], [], seconds)[0]:
+def wait(seconds: float, wake: int) -> bool:
+    """Sleep until the next check. True if `--now` or Enter ended the wait."""
+    sources = [wake, sys.stdin] if sys.stdin.isatty() else [wake]
+    ready = select.select(sources, [], [], seconds)[0]
+    if wake in ready:
+        os.read(wake, 1024)
+    if sys.stdin in ready:
         sys.stdin.readline()
+    if ready:
         say("checking now")
+    return bool(ready)
+
+
+def listen() -> int:
+    """A file descriptor that becomes readable when `--now` signals this process."""
+    read, write = os.pipe()
+    os.set_blocking(write, False)
+    signal.signal(signal.SIGUSR1, lambda *_: os.write(write, b"!"))
+    return read
+
+
+def pid_file(root: Path) -> Path:
+    # Inside .git, one per checkout.
+    return Path(root, run(root, "git", "rev-parse", "--git-dir")[1], "self_update.pid")
+
+
+def force(root: Path) -> int:
+    """`--now`: signal the tracker that is running on this checkout."""
+    try:
+        pid = int(pid_file(root).read_text())
+    except (OSError, ValueError):
+        pid = 0
+    # The number may have been reused since an unclean exit.
+    if not pid or "self_update" not in run(root, "ps", "-p", str(pid), "-o", "command=")[1]:
+        say("no tracker is running here: start it without --now")
+        return 1
+    os.kill(pid, signal.SIGUSR1)
+    say("asked the tracker to check now")
+    return 0
+
+
+def head(root: Path) -> str:
+    return run(root, "git", "rev-parse", "HEAD")[1]
 
 
 def start(root: Path, port: int) -> subprocess.Popen:
@@ -154,19 +193,31 @@ def busy(port: int) -> bool:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--port", type=int, default=8000)
-    parser.add_argument("--interval", type=float, default=600)
+    parser.add_argument("--interval", type=float, default=3600)
+    parser.add_argument("--now", action="store_true", help="make the running tracker check")
     args = parser.parse_args(argv)
+    if args.now:
+        return force(ROOT)
     if busy(args.port) or busy(args.port + 1):
         say(f"port {args.port} or {args.port + 1} is taken: stop the other server")
         return 1
     signal.signal(signal.SIGTERM, signal.default_int_handler)
+    wake = listen()
+    pid = pid_file(ROOT)
+    pid.write_text(str(os.getpid()))
     refused: set[str] = set()
     update(ROOT, refused)
+    served = head(ROOT)
     server = start(ROOT, args.port)
     try:
         while True:
-            wait(args.interval)
-            if update(ROOT, refused):
+            if wait(args.interval, wake):
+                refused.clear()
+            update(ROOT, refused)
+            current = head(ROOT)
+            # `current` also moves when someone pulls by hand.
+            if current != served and imports(ROOT):
+                served = current
                 stop(server)
                 server = start(ROOT, args.port)
             elif server.poll() is not None:
@@ -176,6 +227,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     finally:
         stop(server)
+        pid.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":
